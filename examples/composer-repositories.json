@@ -1,0 +1,13 @@
+{
+    "repositories": [
+        { "type": "artifact", "url": "artifacts/" },
+        {
+            "type": "path",
+            "url": "../bug_capsule_laravel_sdk",
+            "options": {
+                "symlink": false,
+                "versions": { "bugcapsule/laravel": "0.1.0-dev" }
+            }
+        }
+    ]
+}

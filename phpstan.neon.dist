@@ -1,0 +1,7 @@
+parameters:
+    level: max
+    paths:
+        - src
+        - config
+    # Local cache (git-ignored). CI or other checkouts may override it in a phpstan.neon that includes this file.
+    tmpDir: .phpstan-cache

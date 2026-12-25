@@ -1,0 +1,19 @@
+# Files that are not part of the installed package. Composer applies these
+# rules to `composer archive`, to path repositories (with "symlink": false)
+# and to GitHub's dist zips. Anchor folder rules with a leading "/".
+/.env export-ignore
+/.env.* export-ignore
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.phpstan-cache export-ignore
+/.phpunit.cache export-ignore
+/.phpunit.result.cache export-ignore
+/build export-ignore
+/composer.lock export-ignore
+/phpstan.neon.dist export-ignore
+/phpunit.xml.dist export-ignore
+/tests export-ignore
+/vendor export-ignore
+.DS_Store export-ignore
+*.log export-ignore

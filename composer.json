@@ -1,0 +1,88 @@
+{
+    "name": "bugcapsule/laravel",
+    "description": "Laravel integration for the BugCapsule PHP SDK: exception reporting, request transactions and console capture.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": [
+        "bugcapsule",
+        "laravel",
+        "error-tracking",
+        "monitoring",
+        "exceptions"
+    ],
+    "require": {
+        "php": "^8.3",
+        "bugcapsule/sdk": "^0.1.0-dev",
+        "illuminate/contracts": "^12.0 || ^13.0",
+        "illuminate/http": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^10.15 || ^11.5",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^12.5"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../bug_capsule_php_sdk",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "bugcapsule/sdk": "0.1.0-dev"
+                }
+            }
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "BugCapsule\\Laravel\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "BugCapsule\\Laravel\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "BugCapsule\\Laravel\\BugCapsuleServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true,
+        "allow-plugins": false,
+        "secure-http": true
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --no-progress"
+    },
+    "archive": {
+        "exclude": [
+            "/.env",
+            "/.env.*",
+            "/.gitattributes",
+            "/.github",
+            "/.gitignore",
+            "/.phpstan-cache",
+            "/.phpunit.cache",
+            "/.phpunit.result.cache",
+            "/build",
+            "/composer.lock",
+            "/phpstan.neon.dist",
+            "/phpunit.xml.dist",
+            "/tests",
+            "/vendor",
+            ".DS_Store",
+            "*.log"
+        ]
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="false"
+         cacheDirectory=".phpunit.cache"
+         executionOrder="default"
+         failOnRisky="true"
+         failOnWarning="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
+         beStrictAboutOutputDuringTests="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
+         displayDetailsOnTestsThatTriggerDeprecations="true"
+         displayDetailsOnTestsThatTriggerNotices="true">
+    <testsuites>
+        <testsuite name="feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Child PHP processes (php -S web-SAPI stand-in, artisan-style console runs, loopback receiver) -->
+        <testsuite name="process">
+            <directory>tests/Process</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
+    <php>
+        <ini name="error_reporting" value="-1"/>
+        <ini name="zend.assertions" value="1"/>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <!-- Never let a test read real BugCapsule settings from the shell. -->
+        <env name="BUGCAPSULE_ENABLED" value="" force="true"/>
+        <env name="BUGCAPSULE_INGEST_KEY" value="" force="true"/>
+        <env name="BUGCAPSULE_SERVICE" value="" force="true"/>
+        <env name="BUGCAPSULE_ENVIRONMENT" value="" force="true"/>
+        <env name="BUGCAPSULE_RELEASE" value="" force="true"/>
+        <env name="BUGCAPSULE_URL" value="http://127.0.0.1:9" force="true"/>
+        <env name="BUGCAPSULE_TRACES_SAMPLE_RATE" value="" force="true"/>
+        <env name="BUGCAPSULE_CLOSE_TIMEOUT" value="" force="true"/>
+        <env name="BUGCAPSULE_TRUSTED_TRACE_ROUTES" value="" force="true"/>
+    </php>
+</phpunit>
