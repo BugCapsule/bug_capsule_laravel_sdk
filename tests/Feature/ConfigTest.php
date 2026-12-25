@@ -85,7 +85,7 @@ final class ConfigTest extends TestCase
         // What `php artisan config:cache` does: evaluate the config files with
         // the environment of that moment and store var_export() of the result.
         // (Testbench never loads a cached config; the real command runs in the
-        // L10-consumer Laravel app.)
+        // Laravel test app.)
         foreach (self::ENV as $name => $value) {
             $this->setEnv($name, $value);
         }

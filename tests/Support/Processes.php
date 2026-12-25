@@ -104,6 +104,91 @@ final class Processes
     }
 
     /**
+     * Starts `php app.php artisan ...` without waiting (e.g. two queue
+     * workers at once); finish it with wait(). Output goes to files.
+     * @param list<string> $args
+     * @param array<string, string> $env
+     * @return array{proc: resource, pid: int, out: string, err: string, start: int}
+     */
+    public function startArtisan(array $args, array $env): array
+    {
+        $id = bin2hex(random_bytes(3));
+        $out = $this->dir . '/artisan-' . $id . '.out';
+        $err = $this->dir . '/artisan-' . $id . '.err';
+        $start = hrtime(true);
+        $proc = proc_open([self::php(), __DIR__ . '/app.php', 'artisan', ...$args], [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', $err, 'w']], $pipes, \dirname(__DIR__, 2), self::env($env));
+        if (!\is_resource($proc)) {
+            throw new \RuntimeException('cannot start artisan');
+        }
+        fclose($pipes[0]);
+        $pid = (int) (proc_get_status($proc)['pid'] ?? 0);
+
+        return ['proc' => $proc, 'pid' => $pid, 'out' => $out, 'err' => $err, 'start' => $start];
+    }
+
+    /**
+     * Waits for a process from startArtisan() (at most $timeout s, then it is
+     * stopped by its own handle and the exit is -1).
+     * @param array{proc: resource, pid: int, out: string, err: string, start: int} $run
+     * @return array{exit: int, signaled: bool, termsig: int, stdout: string, stderr: string, seconds: float}
+     */
+    public static function wait(array $run, float $timeout = 60.0): array
+    {
+        $deadline = microtime(true) + $timeout;
+        $status = proc_get_status($run['proc']);
+        while ($status['running'] && microtime(true) < $deadline) {
+            usleep(20_000);
+            $status = proc_get_status($run['proc']);
+        }
+        if ($status['running']) {
+            proc_terminate($run['proc'], 9);
+            proc_close($run['proc']);
+            $status = ['exitcode' => -1, 'signaled' => true, 'termsig' => 9];
+        } else {
+            proc_close($run['proc']);
+        }
+        $stdout = (string) @file_get_contents($run['out']);
+        $stderr = (string) @file_get_contents($run['err']);
+        @unlink($run['out']);
+        @unlink($run['err']);
+
+        return ['exit' => (int) $status['exitcode'], 'signaled' => (bool) $status['signaled'], 'termsig' => (int) $status['termsig'], 'stdout' => $stdout, 'stderr' => $stderr, 'seconds' => (hrtime(true) - $run['start']) / 1e9];
+    }
+
+    /**
+     * Starts `php app.php artisan ...` without waiting (signal and
+     * concurrency tests). Stop it with finishArtisan(); never by pattern.
+     * @param list<string> $args
+     * @param array<string, string> $env
+     * @return array{proc: resource, pipes: array<int, resource>, start: int|float}
+     */
+    public function spawnArtisan(array $args, array $env): array
+    {
+        $proc = proc_open([self::php(), __DIR__ . '/app.php', 'artisan', ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, \dirname(__DIR__, 2), self::env($env));
+        if (!\is_resource($proc)) {
+            throw new \RuntimeException('cannot start artisan');
+        }
+
+        return ['proc' => $proc, 'pipes' => $pipes, 'start' => hrtime(true)];
+    }
+
+    /**
+     * Waits for a process of spawnArtisan() and collects its result.
+     * @param array{proc: resource, pipes: array<int, resource>, start: int|float} $run
+     * @return array{exit: int, stdout: string, stderr: string, seconds: float}
+     */
+    public static function finishArtisan(array $run, string $stdoutSoFar = ''): array
+    {
+        $stdout = $stdoutSoFar . (string) stream_get_contents($run['pipes'][1]);
+        $stderr = (string) stream_get_contents($run['pipes'][2]);
+        fclose($run['pipes'][1]);
+        fclose($run['pipes'][2]);
+        $exit = proc_close($run['proc']);
+
+        return ['exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'seconds' => (hrtime(true) - $run['start']) / 1e9];
+    }
+
+    /**
      * One HTTP/1.0 request over a plain socket.
      * @param array<string, string> $headers
      * @return array{status: int, headers: array<string, string>, body: string, seconds: float}
@@ -253,8 +338,10 @@ final class Processes
         foreach (glob($this->dir . '/recv/*') ?: [] as $f) {
             unlink($f);
         }
-        foreach (glob($this->dir . '/*.log') ?: [] as $f) {
-            unlink($f);
+        foreach (['/*.log', '/*.sqlite', '/*.sqlite-*', '/*.out', '/*.err'] as $pattern) {
+            foreach (glob($this->dir . $pattern) ?: [] as $f) {
+                unlink($f);
+            }
         }
         @rmdir($this->dir . '/recv');
         @rmdir($this->dir);

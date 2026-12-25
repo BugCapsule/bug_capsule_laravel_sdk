@@ -11,8 +11,10 @@ use Illuminate\Queue\WorkerOptions;
 /**
  * Laravel's queue worker with each job run (Worker::runJob(): the
  * JobProcessing event, the job, Laravel's failure handling, and Laravel's
- * report() of the job's exception) inside Integration::runJob(): one isolated
- * BugCapsule scope per job, then a flush bounded by close_timeout.
+ * report() of the job's exception) inside Integration::runQueueJob(): one
+ * isolated BugCapsule scope per job and, with queue.tracing on, one
+ * "queue.process" transaction per delivery attempt, then a flush bounded by
+ * close_timeout.
  *
  * Laravel decides alone whether a job exception is reported (dontReport,
  * map(), throttleUsing(), reportable() stop callbacks, Worker report
@@ -55,7 +57,7 @@ class IsolatingWorker extends Worker
 
             return;
         }
-        $this->bugcapsule->runJob(function () use ($job, $connectionName, $options): void {
+        $this->bugcapsule->runQueueJob($job, (string) $connectionName, (int) $options->maxTries, function () use ($job, $connectionName, $options): void {
             parent::runJob($job, $connectionName, $options);
         });
     }

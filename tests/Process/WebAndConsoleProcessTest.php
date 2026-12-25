@@ -175,7 +175,7 @@ final class WebAndConsoleProcessTest extends TestCase
     }
 
     /**
-     * L10-consumer R1: a failing request waited about 2 x close_timeout
+     * Regression test: a failing request waited about 2 x close_timeout
      * (terminate flush + shutdown flush). Now one close_timeout at most:
      * the package does not flush at terminate under a web SAPI, the core
      * SDK's shutdown hook sends once within close_timeout.

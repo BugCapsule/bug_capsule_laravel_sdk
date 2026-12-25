@@ -25,15 +25,25 @@ BugCapsule mobile or web SDK.
 * [Configure](#configure)
 * [Quickstart: one error to a local receiver](#quickstart-one-error-to-a-local-receiver)
 * [How it hooks into Laravel](#how-it-hooks-into-laravel)
+* [Database and Eloquent spans](#database-and-eloquent-spans)
+* [Laravel Octane](#laravel-octane)
 * [Incoming trace context](#incoming-trace-context)
+* [Artisan commands](#artisan-commands)
 * [Config cache](#config-cache)
 * [Tests in your application](#tests-in-your-application)
 * [Disable](#disable) · [Uninstall](#uninstall) · [Rollback](#rollback)
 * [Troubleshooting](#troubleshooting)
+* [Verify it works](#verify-it-works) · [Failure cases](#failure-cases) · [Performance caveats](#performance-caveats)
+* [Compatibility](#compatibility) · [Upgrade](#upgrade) · [Known limitations](#known-limitations) · [Changelog](#changelog)
 * [Not included yet](#not-included-yet)
 
 More detail: [docs/lifecycle.md](docs/lifecycle.md) (FPM, `php -S`,
-artisan, workers, when events are sent) and
+artisan, workers, when events are sent), [docs/queue.md](docs/queue.md)
+(job attempts and producer-to-worker traces), [docs/horizon.md](docs/horizon.md)
+(Laravel Horizon), [docs/database.md](docs/database.md) (database and
+Eloquent spans), [docs/artisan.md](docs/artisan.md) (command transactions,
+`bugcapsule:doctor`, `bugcapsule:test`, `about`),
+[docs/octane.md](docs/octane.md) (Laravel Octane workers) and
 [docs/support-matrix.md](docs/support-matrix.md) (what was tested).
 
 ## What it captures
@@ -51,8 +61,21 @@ artisan, workers, when events are sent) and
   and what Laravel's handler reports for the job is captured inside that
   scope, once, with the job's tags (mechanism `job`). Events are sent after
   each job. See [Queue workers](#queue-workers).
-* Each event says where it came from in `mechanism.data.source`: `http`,
-  `queue` or `console`. The mechanism type is `job` for queue jobs and
+* **One transaction per queue job attempt** (`queue:work`, op
+  `queue.process`, named after the job's class) with the connection,
+  queue, attempt number, max tries and outcome (`ok`, `released`,
+  `retry`, `dead_letter`, `failed`, `timeout`, `cancelled`). A job dispatched inside a
+  request (or another job) carries the request's `traceparent` in its
+  payload, so the worker's transaction joins the same trace. Same sample
+  rate as requests. See [docs/queue.md](docs/queue.md).
+* **Laravel Horizon workers** (`horizon:work`): the same per-job capture
+  and attempt transactions, tagged `queue.runner=horizon`. See
+  [Laravel Horizon](#laravel-horizon).
+* Each event says where it came from in `mechanism.data.source`: `http`
+  (also Octane requests), `queue` (also Horizon workers, which add the
+  tag `queue.runner=horizon`), `console`, or under Octane `task` and
+  `tick`. The mechanism
+  type is `job` for queue jobs and Octane tasks and ticks, and
   `middleware` otherwise, also for artisan commands (the shared event
   contract has no console type).
 * **One transaction per HTTP request** (only when
@@ -64,6 +87,11 @@ artisan, workers, when events are sent) and
   matching route that ends in 404: `GET <unmatched>`. 4xx responses are
   `ok`; 5xx responses are failed, also when no exception was thrown (then
   there is no error event and no invented stack).
+* **Database spans** (optional, on by default when tracing is on): one
+  `db.sql.query` span per query inside a sampled transaction, with the
+  statement keyword, the database family, the duration, allow-listed
+  Eloquent model names and an N+1 indicator. See
+  [Database and Eloquent spans](#database-and-eloquent-spans).
 * The **error event is linked** to the request's transaction (same trace
   and span ids) when tracing is on. Errors are always sent, whatever the
   sample rate.
@@ -86,8 +114,14 @@ never reads or sends:
 * the query string or the raw path;
 * cookies, the session, headers (other than `traceparent` as above);
 * the client IP address or the user agent;
-* SQL statements, bindings or connection strings (there is no database
-  integration yet);
+* SQL statements, bindings, table or column names, connection strings,
+  database names or credentials, model attributes (the optional database
+  spans carry only the statement keyword, the database family, allow-listed
+  model names, repeat counts and timings, see
+  [docs/database.md](docs/database.md#privacy-what-is-and-is-not-collected));
+* queue job arguments, properties or the serialized command (only the
+  job's class name, queue, attempt and max tries; see
+  [docs/queue.md](docs/queue.md#privacy-what-is-read-and-what-is-sent));
 * exception messages: the core always sends `[filtered]` instead.
 
 What you add yourself with `BugCapsule\BugCapsule::configureScope()`,
@@ -98,16 +132,19 @@ filters. Do not put request data there.
 
 | | Required | Tested (local, experimental) |
 |---|---|---|
-| PHP | `^8.3` (from the core) | 8.4.23 on macOS, CLI and `php -S` only |
-| Laravel | `illuminate/*` `^12.0 \|\| ^13.0` | 13.49.0 (package tests and a real `laravel/laravel` 13.11.0 application); 12.78.0 (package tests only) |
+| PHP | `^8.3` (from the core) | 8.4.23 on macOS arm64: CLI, `php -S` and PHP-FPM (FPM local, no real web server) |
+| Laravel | `illuminate/*` `^12.0 \|\| ^13.0` | 13.49.0 (package tests and a real `laravel/laravel` 13.11.0 application); 12.78.0 (package tests, plus real `laravel/laravel` 12.12.2 applications for the queue scenarios and Octane on RoadRunner) |
 | Core | `bugcapsule/sdk` `^0.1.0-dev` | 0.1.0-dev |
 | Composer | 2 | 2.11.4 |
+| Laravel Octane | optional; 2.24 or later | 2.28.0 with RoadRunner 3.5.1 (Laravel 13 and 12) and FrankenPHP 1.14.3 (Laravel 13), one worker; Swoole not tested (see [docs/octane.md](docs/octane.md)) |
 
-* Laravel 12 was tested only with the package's own tests (12.78.0), not
-  in a real application. It receives only security fixes from Laravel until
+* Laravel 12 (12.78.0) was tested with the package's own tests and, for the
+  queue scenarios and Octane on RoadRunner, in real `laravel/laravel`
+  12.12.2 applications. It receives only security fixes from Laravel until
   2027-02-24.
-* PHP 8.3, 8.5 and 8.6 are allowed but **not run**. PHP-FPM is **not
-  tested** (no FPM runtime was available).
+* PHP 8.3, 8.5 and 8.6 are allowed but **not run**. PHP-FPM is
+  **experimental**: tested locally on PHP 8.4.23 FPM (macOS arm64, FastCGI
+  on 127.0.0.1, no real web server) with Laravel 13.49.0.
 * Laravel 10 and 11 are end of life and not supported.
 
 Full table, sources and dates: [docs/support-matrix.md](docs/support-matrix.md).
@@ -123,37 +160,33 @@ the install would be:
 composer require bugcapsule/laravel
 ```
 
-Until then, install both packages from local copies. You get the core as a
-built zip (`bugcapsule-sdk-<version>.zip` and its `.sha256`) and this
-package as a folder (a checkout or an unpacked copy).
+Until then, install both packages from local copies. Both need Composer 2.
 
-1. Check the core zip, then put it alone in a folder of your project, for
-   example `artifacts/`:
+### From built zips (recommended)
+
+You get two zips, each with a `.sha256` file:
+`bugcapsule-sdk-0.1.0-dev.zip` (the core) and
+`bugcapsule-laravel-0.1.0-dev.zip` (this package). How to build the second
+one: [docs/packaging.md](docs/packaging.md).
+
+1. Check both zips, then put the two zips (without the `.sha256` files) in a
+   folder of your project, for example `artifacts/`:
 
    ```sh
    shasum -a 256 -c bugcapsule-sdk-0.1.0-dev.zip.sha256
+   shasum -a 256 -c bugcapsule-laravel-0.1.0-dev.zip.sha256
    ```
 
-2. Add two repositories to your project's `composer.json` (merge with what
-   is there; paths are relative to your project):
+2. Add an `artifact` repository to your project's `composer.json` (merge
+   with what is there; the path is relative to your project):
 
    ```json
    {
        "repositories": [
-           { "type": "artifact", "url": "artifacts/" },
-           {
-               "type": "path",
-               "url": "../bug_capsule_laravel_sdk",
-               "options": { "symlink": false, "versions": { "bugcapsule/laravel": "0.1.0-dev" } }
-           }
+           { "type": "artifact", "url": "artifacts/" }
        ]
    }
    ```
-
-   `"symlink": false` copies the package and leaves out its tests, lock
-   file and tool configs (the `export-ignore` rules in `.gitattributes`).
-   The same fragment is in
-   [examples/composer-repositories.json](examples/composer-repositories.json).
 
 3. Require **both** packages with their exact versions:
 
@@ -161,12 +194,42 @@ package as a folder (a checkout or an unpacked copy).
    composer require bugcapsule/sdk:0.1.0-dev bugcapsule/laravel:0.1.0-dev
    ```
 
-   Requiring only `bugcapsule/laravel` fails with a stable
+   Requiring only `bugcapsule/laravel:0.1.0-dev` fails with a stable
    `minimum-stability` (Laravel's default), because the core is a `-dev`
    version: `bugcapsule/laravel 0.1.0-dev requires bugcapsule/sdk
    ^0.1.0-dev -> found bugcapsule/sdk[0.1.0-dev] but it does not match your
-   minimum-stability`. Naming both exact versions works without changing
-   `minimum-stability`.
+   minimum-stability`. Without a version, `composer require
+   bugcapsule/laravel` fails earlier with `Could not find a version of
+   package bugcapsule/laravel matching your minimum-stability (stable)`.
+   Naming both exact versions works without changing `minimum-stability`.
+
+Composer reads every zip in that folder. Keep one zip per package version
+there, and give every new build a new version.
+
+### From a local checkout (path repository)
+
+Put the core zip in `artifacts/` as above, and point a `path` repository at
+a checkout of this package:
+
+```json
+{
+    "repositories": [
+        { "type": "artifact", "url": "artifacts/" },
+        {
+            "type": "path",
+            "url": "../bug_capsule_laravel_sdk",
+            "options": { "symlink": false, "versions": { "bugcapsule/laravel": "0.1.0-dev" } }
+        }
+    ]
+}
+```
+
+Then run the same `composer require` as above. `"symlink": false` copies
+the package and leaves out its tests, lock file and tool configs (the
+`export-ignore` rules in `.gitattributes`). The same fragment is in
+[examples/composer-repositories.json](examples/composer-repositories.json).
+
+### Provider discovery
 
 The service provider `BugCapsule\Laravel\BugCapsuleServiceProvider` is
 **auto-discovered**: `composer require` runs `package:discover` and nothing
@@ -188,9 +251,15 @@ Set the variables in your environment or your untracked `.env` file
 | `BUGCAPSULE_ENVIRONMENT` | `environment` | `APP_ENV`, else `production` | For example `staging` |
 | `BUGCAPSULE_RELEASE` | `release` | none | `<service>@<semver>[+<numeric build>]`, for example `checkout@1.2.0+42` |
 | `BUGCAPSULE_URL` | `url` | `https://api.bugcapsule.com` | Where events go. Must be `https`; plain `http` only for `localhost`, `127.0.0.0/8` or `[::1]`. An invalid value turns the client off |
-| `BUGCAPSULE_TRACES_SAMPLE_RATE` | `traces_sample_rate` | `0` | Share of request transactions sent, 0 to 1. Errors are always sent |
+| `BUGCAPSULE_TRACES_SAMPLE_RATE` | `traces_sample_rate` | `0` | Share of transactions sent, 0 to 1: request transactions, queue job attempts (`queue.process`) and artisan commands (`cli`). Errors are always sent |
 | `BUGCAPSULE_CLOSE_TIMEOUT` | `close_timeout` | `0.5` | Seconds (0 to 2) spent sending at the end of a request, an artisan command, or the process |
+| `BUGCAPSULE_DATABASE_ENABLED` | `database.enabled` | `true` | `false` turns database spans off (they exist only when `BUGCAPSULE_TRACES_SAMPLE_RATE` is above 0). An unrecognised value also turns them off, with the warning `database.enabled must be a boolean; using false`. See [docs/database.md](docs/database.md) |
+| `BUGCAPSULE_OCTANE` | `octane.enabled` | `true` | Used only under Laravel Octane. `false`, `0`, `off` or `no`: no Octane listeners, so also no per-request scope reset. Another value keeps it on, with the warning `octane.enabled must be a boolean; using true`. See [Laravel Octane](#laravel-octane) |
 | `BUGCAPSULE_TRUSTED_TRACE_ROUTES` | `trusted_trace_routes` | none | Comma-separated `Request::is()` patterns where an incoming `traceparent` is continued (in the published config also a PHP list). See [Incoming trace context](#incoming-trace-context) |
+| `BUGCAPSULE_QUEUE_TRACING` | `queue.tracing` | `true` | One `queue.process` transaction per job attempt under `queue:work`. `false` keeps only the per-job scope and send. See [docs/queue.md](docs/queue.md#configuration) |
+| `BUGCAPSULE_QUEUE_PROPAGATE` | `queue.propagate` | `true` | Jobs dispatched inside a trace get `traceparent` under the payload key `bugcapsule`, and workers continue it. `false`: no key written, keys in queued jobs ignored |
+| `BUGCAPSULE_QUEUE_HORIZON` | `queue.horizon` | `true` | With `laravel/horizon` installed: `horizon:work` workers are traced like `queue:work` and tagged `queue.runner=horizon`. `false`: the package is off in every Horizon process. See [Laravel Horizon](#laravel-horizon) |
+| `BUGCAPSULE_CONSOLE_ENABLED` | `console.enabled` | `true` | One `cli` transaction per top-level artisan command (when sampled). `false`: no command transactions; exceptions in commands are still reported. Another value keeps it on, with the warning `console.enabled must be a boolean; using true`. See [Artisan commands](#artisan-commands) |
 
 **Keep the ingest key out of the repository.** Read it from the
 environment or your secret store; never write it into
@@ -206,10 +275,13 @@ Other keys, set in the published config file only (no variable):
 |---|---|---|
 | `http.enabled` | `true` | `false`: no request middleware, no transactions; exceptions are still reported |
 | `report_exceptions` | `true` | `false`: the exception handler hook is not added; transactions still work |
-| `queue.enabled` | `true` | `false`: Laravel's worker is not wrapped: no per-job scope, no send after each job. Job exceptions are then still reported through the exception handler hook, but sent in one batch when the worker process ends, and tags can leak between jobs |
+| `queue.enabled` | `true` | `false`: Laravel's worker is not wrapped: no per-job scope, no send after each job, no attempt transactions, no payload key. Job exceptions are then still reported through the exception handler hook, but sent in one batch when the worker process ends, and tags can leak between jobs |
 | `trace_propagation_targets` | `[]` | Exact origins (`scheme://host[:port]`) that may receive `traceparent` from the core's outgoing-request integrations (the core's Guzzle middleware). Laravel's `Http` client is not instrumented by this package |
 | `before_send` | `null` | Class name of an invokable `__invoke(array $event, BugCapsule\EventHint $hint): ?array`, resolved from the container. Return `null` to drop the event |
 | `before_send_transaction` | `null` | Class name of an invokable `__invoke(array $transaction): ?array` |
+| `database.models` | `[]` | Eloquent model classes whose name may appear on database spans (allow-list). Empty: no model names |
+| `database.repeat_threshold` | `5` | Runs of the same query in one transaction (2 to 1000) before the N+1 indicator is set |
+| `console.exclude` | `queue:work`, `queue:listen`, `horizon`, `horizon:*`, `octane:*`, `schedule:work`, `serve`, `tinker`, `pail`, `reverb:start` | Command-name patterns (`*` matches any characters, at most 100) that get no command transaction. `bugcapsule:*` is always excluded. Setting the key replaces the default list. See [docs/artisan.md](docs/artisan.md) |
 
 Hooks are **class names, not closures**, so that `php artisan config:cache`
 works. A hook that is not a valid class name, or a class that cannot be
@@ -275,7 +347,10 @@ endpoint that prints counts and eventIds only.
 Expected: `500` from curl (Laravel's normal error page), and the receiver
 prints a line like
 `[local-receiver] items=... types=... gzip=... eventIds=...` for the error
-event and the request's transaction.
+event and the request's transaction. With `BUGCAPSULE_TRACES_SAMPLE_RATE=1`
+every artisan command also sends its own transaction, so
+`php artisan config:clear` prints one more line first:
+`items=1 types=transaction` (see [Artisan commands](#artisan-commands)).
 
 Remove the demo route and the four lines from `.env` afterwards. To send to
 BugCapsule instead, leave out `BUGCAPSULE_URL` and use your real ingest key
@@ -304,7 +379,34 @@ per application:
    package is left alone, and a `CallQueuedHandler` binding of your own is
    not touched. With `queue.enabled = false` nothing is swapped. See
    [Queue workers](#queue-workers).
-4. **A terminating callback.** Under PHP-FPM, CGI, `php -S` /
+4. **Queue listeners and a job-payload callback** (with `queue.enabled`):
+   `JobExceptionOccurred` and `JobTimedOut` give the attempt's outcome
+   (`queue.tracing`); a `Queue::createPayloadUsing()` callback writes the
+   `bugcapsule` payload key and `JobQueued` ends the `queue.publish` span
+   (`queue.propagate`). Your own payload callbacks keep running. See
+   [docs/queue.md](docs/queue.md).
+5. **A `CommandStarting` listener**, only in console processes and only
+   when `laravel/horizon` is installed. It recognises Horizon's
+   `horizon:work`, `horizon`, `horizon:supervisor` and `horizon:listen`
+   commands and turns the package off in the non-worker processes. See
+   [docs/horizon.md](docs/horizon.md#processes-master-supervisor-worker).
+6. **Database listeners** (only when `traces_sample_rate` is above 0 and
+   `database.enabled` is true): Laravel's query and database-transaction
+   events and one `beforeExecuting` callback per connection. See
+   [Database and Eloquent spans](#database-and-eloquent-spans).
+7. **Artisan listeners** (console only): `CommandStarting`,
+   `CommandFinished` and `Terminating` listeners for command transactions
+   (with `console.enabled`), and the `bugcapsule:doctor` and
+   `bugcapsule:test` commands and the `about` section, which are
+   registered also while the package is off. See
+   [Artisan commands](#artisan-commands).
+8. **Octane listeners** (only when `laravel/octane` is installed and
+   `octane.enabled` is on) for `WorkerStarting`, `RequestReceived`,
+   `TaskReceived`, `TickReceived`, `OperationReleased` and
+   `WorkerStopping`. They do nothing outside an Octane worker. In an
+   Octane worker the terminating callback (9) does not send. See
+   [Laravel Octane](#laravel-octane).
+9. **A terminating callback.** Under PHP-FPM, CGI, `php -S` /
    `php artisan serve` and for artisan commands it sends **nothing**: the
    core's shutdown hook sends once at the end of the request or process,
    within one `close_timeout`. It sends only in a CLI process that serves
@@ -420,10 +522,101 @@ With `queue.enabled = true` (the default), under `php artisan queue:work`:
   in the caller's scope (for example the HTTP request), with no separate
   scope and no send in between.
 
-Still missing (planned as the queue integration): a transaction per job
-attempt, retry and dead-letter details, and linking the job's trace to the
-code that dispatched it. `queue:listen` and Horizon (`horizon:work`) were
-not tested.
+On top of this, with `queue.tracing` and `queue.propagate` on (the
+defaults), each delivery attempt is one `queue.process` transaction with
+its outcome, errors in the attempt are linked to it, and a job dispatched
+inside a trace continues that trace in the worker. Retries, releases and
+failed jobs stay Laravel's. Details, limits, timeouts and SIGTERM:
+[docs/queue.md](docs/queue.md). `queue:listen` and queue drivers other
+than `database` were not tested (Redis only through Horizon, below).
+
+### Laravel Horizon
+
+Optional; nothing to register. With `laravel/horizon` 5.52 installed:
+
+* Horizon workers (`horizon:work`) get the queue support above, and their
+  attempt transactions and events carry the tag `queue.runner` =
+  `horizon`.
+* Jobs pushed through Horizon's Redis queue keep the `bugcapsule` payload
+  key next to Horizon's keys, so workers continue the producer's trace.
+* The `horizon` master, `horizon:supervisor` and `horizon:listen`
+  processes run no jobs: the package is off there and sends nothing (their
+  errors stay in your log).
+* `BUGCAPSULE_QUEUE_HORIZON=false` turns the package off in every Horizon
+  process; web processes and `queue:work` are unchanged.
+
+Tested on Laravel 13.49.0 and 12.78.0 with Horizon 5.52.0, including a
+real master, supervisor and worker on a local Redis-protocol test server
+(not a Redis server). Details, signals and `horizon:terminate`:
+[docs/horizon.md](docs/horizon.md).
+
+## Database and Eloquent spans
+
+With `BUGCAPSULE_TRACES_SAMPLE_RATE` above 0, every query that runs through
+Laravel's query builder or Eloquent inside a sampled transaction becomes a
+`db.sql.query` span, child of the active span (normally the request
+transaction). Database transactions (`DB::transaction()`, savepoints) are
+`db.sql.transaction` spans.
+
+* A span carries `db.system` (for example `sqlite`, `mysql`,
+  `postgresql`), `db.operation` (the first SQL keyword from a fixed list,
+  for example `SELECT`), its duration and status, and, only for models you
+  list in `database.models`, `db.model` (description `SELECT Post`).
+* **N+1 indicator:** when the same query shape runs `repeat_threshold`
+  times (default 5) in one transaction, its spans get `db.repeat_count`
+  and the transaction gets the tags `db.repeated_query_max` and
+  `db.repeated_query_shapes`.
+* **Never sent:** SQL text, bindings, table and column names, connection
+  details, database names or paths, credentials, model attributes.
+* A failed query's span is `internal_error`; the `QueryException` itself is
+  reported once by Laravel's handler, as before. Exception: when the failed
+  query is the last database activity in a transaction your code opened
+  (`startTransaction()` / `startJob()`), the span is `cancelled`, because
+  your transaction ends first.
+* In artisan commands the package's command transaction is not the active
+  span, so a command's queries are recorded only inside a transaction your
+  code opens (`BugCapsule::startTransaction()` or `startJob()`). Queue job
+  attempts record them in the attempt transaction (`queue.tracing` on).
+* Turn it off with `BUGCAPSULE_DATABASE_ENABLED=false`; then no database
+  listener is registered. With `traces_sample_rate` 0 (the default) there
+  are none either.
+* Tested with SQLite only; MySQL, MariaDB, PostgreSQL and SQL Server are not
+  tested. Database spans were also run under PHP-FPM 8.4 with OPcache for
+  the request, concurrency and disabled scenarios (scope:
+  [docs/support-matrix.md](docs/support-matrix.md#database-spans-database));
+  the package-wide PHP-FPM status above is unchanged.
+
+Configuration, a runnable example, lifecycle, performance, troubleshooting
+and upgrade notes: [docs/database.md](docs/database.md).
+
+## Laravel Octane
+
+With `laravel/octane` installed, the package handles Octane workers by
+itself; nothing extra is needed:
+
+* every request, task and tick starts from the worker's clean scope, copied
+  when the worker boots (tags, user and context from one request never
+  reach the next; one exception if your app calls `BugCapsule::init()`
+  after boot, see [docs/octane.md](docs/octane.md#concurrency)), and
+  leftovers of an aborted request are reset;
+* events are sent after the server has the response, within one
+  `close_timeout`; after a failed send, the worker waits 10 s before the
+  next attempt, so an unreachable BugCapsule costs about one
+  `close_timeout` per worker per 10 s, not one per request;
+* when a worker stops (`octane:stop`, `octane:reload`, `--max-requests`)
+  it sends once within one `close_timeout`.
+
+Requires laravel/octane **2.24 or later** when installed (`composer.json`
+conflicts with older versions). Tested locally (experimental), with
+laravel/octane 2.28.0 and one worker:
+RoadRunner 3.5.1 on Laravel 13.49.0 and 12.78.0, FrankenPHP 1.14.3 on
+Laravel 13.49.0, plus in-process tests against Octane's `Worker`.
+FrankenPHP on Laravel 12 was not run; Swoole and OpenSwoole were not
+tested. Turning the Octane integration off (`BUGCAPSULE_OCTANE=false`)
+also removes the per-request scope reset. An error thrown while a streamed
+response is sent is captured without the request's tags and trace, and that
+request's transaction says `ok` / 200. Configuration, lifecycle, failure costs,
+troubleshooting and limitations: [docs/octane.md](docs/octane.md).
 
 ## Incoming trace context
 
@@ -450,6 +643,33 @@ comma-joined value) header starts a new trace. Continuing only **links**
 the traces: it never grants access, never selects a project or user, and
 never forces sampling (your `traces_sample_rate` decides). `baggage` is
 not read. The header is not stored or sent back.
+
+## Artisan commands
+
+* **Command transactions:** each artisan command gets one transaction
+  (op `cli`, the command name, status and the tags `framework=laravel`
+  and `cli.exit_code`), sent
+  when `BUGCAPSULE_TRACES_SAMPLE_RATE` is above 0. Errors raised in the
+  command are linked to it. No arguments, options, environment or output
+  are read. Long-running commands such as `queue:work` and
+  `schedule:work` are excluded by default. Turn them off with
+  `BUGCAPSULE_CONSOLE_ENABLED=false`.
+* **`php artisan bugcapsule:doctor`** (`--json`): the package's state,
+  without the key or the URL, and without sending anything. Exit 0 when
+  healthy.
+* **`php artisan bugcapsule:test --local`**: sends one synthetic event to a
+  loopback receiver and prints its eventId and the delivery result
+  (`--send` sends to the configured URL instead). Run it as its own
+  command; started from code, from another command or from its lifecycle
+  hooks, and under `APP_ENV=testing`, it refuses.
+* **`php artisan about`** has a BugCapsule section (states only).
+* **Limits:** no command transactions under `APP_ENV=testing` (and
+  `bugcapsule:test` refuses, with its own message) or for unknown
+  commands; an untrapped SIGINT/SIGTERM, `kill -9` or `timeout`
+  loses the command's transaction (as without the package, nothing can be
+  sent then); the command transaction is not the core's active span.
+
+Details, defaults and limits: [docs/artisan.md](docs/artisan.md).
 
 ## Config cache
 
@@ -490,14 +710,22 @@ If the tests run with a cached config, `<env>` values are ignored: run
 
 Set `BUGCAPSULE_ENABLED=false` (and run `php artisan config:cache` again if
 you cache the config; restart queue workers). The package then creates no
-client, adds no middleware, no exception callback, no queue worker wrapper
-and no terminating callback, and sends nothing. Calls to `BugCapsule\BugCapsule::captureException()` in your code
+client, adds no middleware, no exception callback, no queue worker wrapper,
+no job-payload callback and no terminating callback, and sends nothing. Calls to `BugCapsule\BugCapsule::captureException()` in your code
 do nothing and return reason `not_initialized`.
 
-To keep only some parts: `http.enabled = false` (no transactions),
-`report_exceptions = false` (no automatic error reports) or
-`queue.enabled = false` (no per-job scope and send) in the published
-config.
+To keep only some parts: `http.enabled = false` (no request
+transactions), `report_exceptions = false` (no automatic error reports) or
+`queue.enabled = false` (no per-job scope and send, no job transactions,
+no payload key) in the published config, or
+`BUGCAPSULE_QUEUE_TRACING=false` / `BUGCAPSULE_QUEUE_PROPAGATE=false`
+(see [docs/queue.md](docs/queue.md#disable-remove-roll-back)),
+`BUGCAPSULE_DATABASE_ENABLED=false` (no database spans),
+`BUGCAPSULE_CONSOLE_ENABLED=false` (no artisan command
+transactions), or `BUGCAPSULE_OCTANE=false` (no Octane listeners and no
+per-request scope reset, see
+[docs/octane.md](docs/octane.md#turn-it-off-or-remove-it)). The
+`bugcapsule:*` commands stay registered while the package is disabled.
 
 ## Uninstall
 
@@ -552,11 +780,15 @@ line too, or Laravel fails to boot with a "class not found" error.
 
 1. **Stop it without a deploy:** set `BUGCAPSULE_ENABLED=false`, run
    `php artisan config:cache` if you cache the config, and restart PHP-FPM
-   or your workers so long-running processes read the new config.
+   or your workers (`php artisan octane:reload` under Octane) so
+   long-running processes read the new config. Under Octane,
+   `BUGCAPSULE_OCTANE=false` switches off only the Octane integration; see
+   [docs/octane.md](docs/octane.md#upgrade-and-rollback).
 2. **Go back to a previous version:** restore your previous
-   `composer.json` and `composer.lock` and run `composer install`. With
-   local copies, keep the previous core zip (and its `.sha256`) and the
-   previous package folder, and point the repositories back at them.
+   `composer.json` and `composer.lock`, put the previous zips (core and
+   package, with their `.sha256` files checked) back in `artifacts/` in
+   place of the new ones, and run `composer install`. With a path
+   repository, point it back at the previous package folder.
 3. **Remove it fully:** follow [Uninstall](#uninstall).
 
 Published versions are never deleted; fixes ship as a new version.
@@ -572,8 +804,10 @@ Published versions are never deleted; fixes ship as a new version.
    * `enabled: false`: `BUGCAPSULE_ENABLED` is off, or has a value that is
      not recognised (then `warnings` says
      `enabled must be a boolean; using false`).
-   * `http`, `reportExceptions`, `queue`: whether each hook is actually
-     installed (false while the package is inactive).
+   * `http`, `reportExceptions`, `queue`, `queueTracing`,
+     `queuePropagation`: whether each hook is actually installed (false
+     while the package is inactive); `queueCounters` counts traced job
+     attempts and payloads given a `traceparent`.
    * `active: false` and `errors` or `client.errors` filled: the ingest key
      or service is missing or invalid, `BUGCAPSULE_URL` is invalid, or a
      `before_send` hook cannot be resolved. Errors never contain the key.
@@ -618,8 +852,9 @@ another error-reporting package or a custom `report()` that calls
 
 * `traces_sample_rate` is 0 (the default): no transactions are sent. The
   error event still carries trace ids.
-* `http.enabled` is `false`, or the request came from artisan or a queue
-  job (no transactions there yet).
+* `http.enabled` is `false`. For queue jobs see
+  [docs/queue.md](docs/queue.md#troubleshooting); for artisan commands see
+  [docs/artisan.md](docs/artisan.md#no-transaction-for-a-command).
 * The cached config holds an old sample rate: `php artisan config:clear`.
 
 **The caller's trace is not continued.** The path does not match
@@ -636,27 +871,166 @@ the connection stays open during that send: measured with the default 0.5 s,
 a failing request took about 0.49-0.52 s longer with a receiver that
 accepts the connection but never answers, and at most 0.50 s longer with a
 refused connection (package process tests, Laravel 13 and 12). Under PHP-FPM
-the response should already be complete for the client (not tested).
+the response is already complete for the client and the FPM worker waits
+instead (measured: one `close_timeout`, 501-505 ms, with a hanging
+receiver).
 Lower `BUGCAPSULE_CLOSE_TIMEOUT` if BugCapsule is slow or unreachable. See
 [docs/lifecycle.md](docs/lifecycle.md).
 
+**Under Octane, events arrive only when the worker stops, or tags leak
+between requests.** See [docs/octane.md](docs/octane.md#troubleshooting).
+
 **Frames are marked as not your code.** Frames are relative to Laravel's
 base path; files in `vendor/` are marked as not yours by design.
+
+## Verify it works
+
+1. **Provider loaded:** `php artisan package:discover` lists
+   `bugcapsule/laravel`.
+2. **Configuration:** in `php artisan tinker`, run
+   `app(BugCapsule\Laravel\Integration::class)->diagnostics()`. You want
+   `enabled: true`, `active: true`, empty `errors`, and `http`,
+   `reportExceptions` and `queue` as you configured them. The key and the
+   URL are never shown.
+3. **Delivery, without BugCapsule:** run the
+   [Quickstart](#quickstart-one-error-to-a-local-receiver). You want a
+   `500` from the demo route and one
+   `[local-receiver] items=2 types=event,transaction` line (with
+   `BUGCAPSULE_TRACES_SAMPLE_RATE=1`).
+4. **Nothing sent when disabled:** with `BUGCAPSULE_ENABLED=false` (and
+   `php artisan config:clear`), the same request still answers `500` and
+   the receiver gets nothing.
+5. **Delivery to BugCapsule:** in staging, trigger one synthetic error and
+   check `client.counters.sent` in the diagnostics of a later request or
+   command; `client.counters.dropped` should stay empty.
+
+## Failure cases
+
+Your application's responses, exit codes and retry behaviour stay the same
+in every case below; only the time spent sending grows, and it is bounded.
+
+| Situation | Web request (`php -S`; under FPM the worker waits, not the client) | `queue:work` job | What is lost |
+|---|---|---|---|
+| Receiver offline (connection refused) | up to one `close_timeout` per request that has something to send | up to one `close_timeout` per failing job | events whose retry budget (5 attempts or 2 minutes) runs out |
+| Receiver hanging (accepts, never answers) | same bound | same bound | same; a send cut off at the timeout can be resent with the same eventId |
+| `401` (key refused) | client stops for the process | client stops for the worker | everything after the `401` |
+| Other `4xx` / `5xx` | as in the core: other `4xx` dropped, `5xx` retried | same | see the core README, "Failure cases at a glance" |
+| Core queue full (500 items or 5 MiB) | not reached by one request | new events refused (`queue_full`) until a send frees room; right after recovery the first new event is still refused | refused events |
+| Worker exits during a retry delay | not applicable | only events whose retry delay passes within `close_timeout` are sent | the others |
+
+## Performance caveats
+
+* **Dead or hanging receiver, web:** measured under `php -S` with
+  `close_timeout` 0.5: a failing request took 0.49-0.52 s longer (hanging)
+  and at most 0.50 s longer (refused), Laravel 13 and 12. Status, body and
+  headers were unchanged.
+* **Dead receiver, queue:** at most one `close_timeout` per failing job (3
+  failing jobs: about 1.52 s against 0.004 s without the package, at
+  `close_timeout` 0.5); successful jobs and idle loops add nothing unless a
+  backlog drains or the 10 s retry interval comes due.
+* **Normal overhead:** informal only, on an earlier development build
+  (`php -S`, no OPcache, 300 sequential requests per mode): p50 58.26 ms
+  without the package, 58.48 ms disabled, 60.48 ms active without traces,
+  61.79 ms at 100 % traces. Not a benchmark; the core's numbers apply (see
+  the core's support matrix). Use OPcache in production.
+* **PHP-FPM with OPcache** (local, no real web server, 2 workers, loaded
+  shared machine, Laravel 13.49.0): about +0.5 ms p50 / +1.91 ms p95
+  disabled and +0.8 ms p50 / +3.37 ms p95 at 5 % traces, up to 3 MiB RSS per
+  worker. **The p95 target was met only when disabled, and the throughput
+  target (under 5 % drop) was not met** (−15 % disabled, −24 % at 5 %
+  traces); the no-package baseline itself varied by ±17 % between rounds,
+  and the percentages depend on the load client, so the absolute cost is
+  the stable figure. A hanging, refused or unreachable receiver holds each
+  failing request's worker for up to one `close_timeout` (retries within
+  it). Measured with a FastCGI client, not nginx or Apache. Full table:
+  [docs/support-matrix.md](docs/support-matrix.md#php-fpm-and-opcache-measured-local).
+
+## Compatibility
+
+| `bugcapsule/laravel` | `bugcapsule/sdk` (core) | Laravel | PHP |
+|---|---|---|---|
+| 0.1.0-dev | 0.1.0-dev (`^0.1.0-dev`) | 12.x and 13.x (`illuminate/*` `^12.0 \|\| ^13.0`); tested 13.49.0 and 12.78.0 | `^8.3`; tested 8.4.23 only |
+
+## Upgrade
+
+0.1.0-dev is the first version. For later versions:
+
+1. Read [CHANGELOG.md](CHANGELOG.md).
+2. Put the new zips (core and package) in `artifacts/`, keep the previous
+   ones elsewhere, and require the new exact versions of both packages.
+3. If you published `config/bugcapsule.php`, compare it with the package's
+   new `config/bugcapsule.php` and add new keys.
+4. Run `php artisan config:clear` (and `config:cache` again if you cache),
+   restart PHP-FPM and queue workers, then follow
+   [Verify it works](#verify-it-works).
+
+If something goes wrong, follow [Rollback](#rollback).
+
+## Known limitations
+
+* **Not published.** Install from built zips or a checkout only.
+* **PHP-FPM: experimental (local).** Tested on PHP 8.4.23 FPM on macOS
+  arm64, FastCGI on 127.0.0.1, no real web server. Not tested:
+  `request_terminate_timeout` killing a worker during a send, the 2 s
+  `close_timeout` cap, a real nginx or Apache in front, Laravel 12 under
+  FPM.
+* **OPcache with `validate_timestamps=0`:** reload FPM after
+  `php artisan config:cache`, otherwise the old config stays in use.
+* **Untested:** PHP 8.3, 8.5 and 8.6; Linux and Windows; Laravel 12 in a
+  real application beyond the queue and Octane RoadRunner runs;
+  `queue:listen`, queue drivers other than `database` (Redis only through
+  Horizon 5.52.0, against a Redis-protocol test server), Octane with Swoole
+  or OpenSwoole, FrankenPHP on Laravel 12.
+* **At-least-once delivery.** A send cut off at its timeout can be resent
+  with the same eventId; BugCapsule stores each eventId once per project.
+* **Worker exit can lose a retried event.** An event still waiting for its
+  retry delay is sent at exit only if the delay passes within
+  `close_timeout`. A `close_timeout` of 1 s or more covers the first retry;
+  later retries are not guaranteed.
+* **Core queue cap and retry budget:** 500 items or 5 MiB, 5 attempts or 2
+  minutes per event. A long outage loses its early events.
+* **Your own transaction inside a command or a job gives two.** If code
+  in an artisan command or a queued job opens its own transaction
+  (`BugCapsule::startJob()` / `startTransaction()`), two transactions are
+  sent, in **separate traces**: yours, which holds the database query
+  spans, and the package's (`cli` for the command, `queue.process` for the
+  job attempt, which then holds only the queue driver's own queries). An
+  error that escapes your transaction is linked to the package's
+  transaction; errors you `report()` or capture while your transaction is
+  open are linked to yours. To get one transaction: add the command to
+  `console.exclude`, or set `BUGCAPSULE_QUEUE_TRACING=false` for jobs (an
+  error that escapes your transaction is then sent without a trace), or
+  remove your own transaction and rely on the package's (in jobs it
+  records the job's queries).
+* An exception handler bound with `$app->instance()` after the package
+  booted gets no BugCapsule callback.
+* More than one Laravel application in one process: see
+  [Your own client](#your-own-client).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Not included yet
 
 These are planned as separate pieces and are **not** in this version:
 
-* **Laravel Octane** (Swoole, RoadRunner, FrankenPHP): not supported and
-  not tested. Turn the package off under Octane for now.
-* **Queue, beyond the base above:** transactions per job attempt, retry
-  and dead-letter details, producer-to-consumer trace linking.
-  `queue:listen` was not tested.
-* **Horizon**: not tested and not supported (whether `horizon:work` uses
-  the wrapped worker is not verified).
-* **Artisan commands** `bugcapsule:doctor` and `bugcapsule:test`, and a
-  BugCapsule section in `php artisan about`: not included. Use the
-  `diagnostics()` call above.
-* **Eloquent / database spans**: none. No SQL is read.
-* Transactions for artisan commands and scheduled tasks, Laravel `Http`
-  client spans, log channels: none.
+* **Laravel Octane beyond what was tested:** Swoole and OpenSwoole are not
+  tested, coroutines inside a request are not supported, FrankenPHP on
+  Laravel 12 was not run, and errors thrown while a streamed response is
+  sent carry no request tags or trace. See
+  [docs/octane.md](docs/octane.md#limitations).
+* **Queue:** span links (the core supports one parent), batch-level
+  transactions, queue drivers other than `database` and `queue:listen`
+  (not tested). See [docs/queue.md](docs/queue.md#not-covered).
+* **Horizon**: Horizon's events, tags, metrics and notifications, and
+  errors of the master and supervisor processes. See
+  [docs/horizon.md](docs/horizon.md#not-covered).
+* **Database spans, beyond the base above:** spans in artisan command
+  transactions (the command transaction is not the active span, so a
+  command's queries are recorded only inside a transaction you open);
+  tests against MySQL, MariaDB, PostgreSQL and SQL Server.
+* Transactions of their own for scheduled closures and jobs (`schedule:run`
+  and scheduled commands are covered, see
+  [docs/artisan.md](docs/artisan.md#scheduled-tasks)), Laravel
+  `Http` client spans, log channels: none.

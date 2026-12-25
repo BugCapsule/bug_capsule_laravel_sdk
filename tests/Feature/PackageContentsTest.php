@@ -62,16 +62,56 @@ final class PackageContentsTest extends TestCase
         self::assertGreaterThan(5, $checked);
     }
 
-    public function testOnlyRepositoryIsTheRootOnlyDevPathToTheCoreCheckout(): void
+    public function testComposerJsonHasNoRepositoriesAndOctaneAndHorizonStayOptional(): void
     {
-        // Composer reads "repositories" from the root package only: an app
-        // that requires bugcapsule/laravel never sees this entry. It exists
-        // for development of this repository and is removed before publishing.
-        self::assertSame([[
-            'type' => 'path',
-            'url' => '../bug_capsule_php_sdk',
-            'options' => ['symlink' => false, 'versions' => ['bugcapsule/sdk' => '0.1.0-dev']],
-        ]], self::composer()['repositories']);
+        // Development resolves the unreleased core from a Composer artifact
+        // repository configured outside this file (COMPOSER_HOME config.json),
+        // so the shipped composer.json names no machine or checkout path.
+        $composer = self::composer();
+        self::assertArrayNotHasKey('repositories', $composer);
+        self::assertArrayNotHasKey('laravel/octane', $composer['require']);
+        self::assertArrayHasKey('laravel/octane', $composer['require-dev']);
+        self::assertArrayHasKey('laravel/octane', $composer['suggest']);
+        // Horizon is optional in the same way.
+        self::assertArrayNotHasKey('laravel/horizon', $composer['require']);
+        self::assertArrayHasKey('laravel/horizon', $composer['require-dev']);
+        self::assertArrayHasKey('laravel/horizon', $composer['suggest']);
+        foreach (array_keys($composer['require']) as $package) {
+            self::assertStringStartsNotWith('laravel/octane', $package);
+            self::assertStringStartsNotWith('laravel/horizon', $package);
+        }
+    }
+
+    /**
+     * Every BUGCAPSULE_* variable the package reads is cleared for the test
+     * run (so a developer shell cannot flip results), listed in
+     * examples/env.example and in the README variable table.
+     */
+    public function testEveryEnvVariableIsClearedForTestsAndDocumented(): void
+    {
+        $read = [];
+        foreach (['config', 'src'] as $dir) {
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(self::ROOT . '/' . $dir, \FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                if (preg_match_all('/\bBUGCAPSULE_[A-Z0-9_]+\b/', (string) file_get_contents($file->getPathname()), $m) > 0) {
+                    $read = array_merge($read, $m[0]);
+                }
+            }
+        }
+        $read = array_values(array_unique($read));
+        sort($read);
+        self::assertGreaterThanOrEqual(15, \count($read));
+
+        preg_match_all('/<env name="(BUGCAPSULE_[A-Z0-9_]+)" value="[^"]*" force="true"\/>/', (string) file_get_contents(self::ROOT . '/phpunit.xml.dist'), $m);
+        $cleared = $m[1];
+        preg_match_all('/^(BUGCAPSULE_[A-Z0-9_]+)=/m', (string) file_get_contents(self::ROOT . '/examples/env.example'), $m);
+        $example = $m[1];
+        $readme = (string) file_get_contents(self::ROOT . '/README.md');
+        foreach ($read as $name) {
+            self::assertContains($name, $cleared, "$name is not cleared in phpunit.xml.dist");
+            self::assertContains($name, $example, "$name is missing from examples/env.example");
+            self::assertStringContainsString('| `' . $name . '`', $readme, "$name is missing from the README variable table");
+        }
     }
 
     /** @param list<string> $ignored */

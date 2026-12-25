@@ -1,7 +1,7 @@
 # Lifecycle: when `bugcapsule/laravel` captures and sends
 
-Checked: **2026-12-24**. Package status: **experimental, local only, not
-published.** Statements marked *not tested* come from reading the Laravel
+Checked: **2026-12-24** (queue and Octane sections: **2026-12-25**). Package status:
+**experimental, local only, not published.** Statements marked *not tested* come from reading the Laravel
 and Symfony source, not from a run.
 
 ## Contents
@@ -9,11 +9,11 @@ and Symfony source, not from a run.
 * [Boot](#boot)
 * [One HTTP request](#one-http-request)
 * [When events are sent](#when-events-are-sent)
-* [PHP-FPM](#php-fpm) (not tested)
+* [PHP-FPM](#php-fpm) (experimental, tested locally)
 * [`php artisan serve` and `php -S`](#php-artisan-serve-and-php--s)
 * [Artisan commands and the scheduler](#artisan-commands-and-the-scheduler)
 * [Queue workers](#queue-workers)
-* [Octane and other long-running servers](#octane-and-other-long-running-servers)
+* [Octane and other long-running servers](#octane-and-other-long-running-servers) (details: [octane.md](octane.md))
 * [Cancelled and timed-out requests](#cancelled-and-timed-out-requests)
 * [Concurrency](#concurrency)
 
@@ -34,8 +34,10 @@ and Symfony source, not from a run.
   package, and the package's client settings are ignored (README, "Your own
   client"). A disabled app client is adopted too; then no hooks are added.
 * Only when the client is active does `boot()` add the request middleware,
-  the exception-handler callback, the queue worker wrapper and the
-  terminating callback (see the README, "How it hooks into Laravel"). Each
+  the exception-handler callback, the queue worker wrapper, the Horizon,
+  database, artisan command and Octane listeners (as their settings and
+  the installed packages allow) and
+  the terminating callback (see the README, "How it hooks into Laravel"). Each
   is added once per application, however often the provider is registered
   or booted.
 * Disabled or misconfigured: no client, nothing added. A configuration
@@ -82,9 +84,14 @@ Capturing never sends by itself. Sending happens:
    callback does not send there.
 2. **Queue workers:** right after a job run that queued a new event,
    within one `close_timeout` (see [Queue workers](#queue-workers)).
-3. **A CLI process that serves HTTP requests itself** (test runners, CLI
-   application servers): in the terminating callback after each request.
-4. Whenever your code calls `BugCapsule\BugCapsule::flush()`.
+3. **Laravel Octane workers:** after the server has the response
+   (Octane's `OperationReleased`), within one `close_timeout`, and once
+   more at `WorkerStopping`; not in the terminating callback (see
+   [octane.md](octane.md)).
+4. **Another CLI process that serves HTTP requests itself** (test runners,
+   other CLI application servers): in the terminating callback after each
+   request.
+5. Whenever your code calls `BugCapsule\BugCapsule::flush()`.
 
 `app(BugCapsule\Laravel\Integration::class)->setFlushOnTerminate(true)`
 forces a send in the terminating callback, `false` prevents it, `null`
@@ -99,7 +106,10 @@ on the server, below.
 
 ## PHP-FPM
 
-**Not tested.** No PHP-FPM runtime was available for this package's tests.
+**Experimental (local).** Tested on PHP 8.4.23 FPM on macOS arm64, with a
+FastCGI client on 127.0.0.1 and no real web server (nginx/Apache), with and
+without OPcache, Laravel 13.49.0, `pm = static` with 2 workers and the
+default `close_timeout` 0.5 s.
 
 From the source of the versions used (laravel/framework 13.49.0,
 symfony/http-foundation 7.4 and 8.2): `$app->handleRequest()` calls
@@ -111,14 +121,44 @@ events; the FPM worker stays busy for the send time (up to one
 `close_timeout`). The package itself never calls
 `fastcgi_finish_request()`.
 
-Things to watch under FPM until it is tested:
+What the FPM runs showed:
 
-* Keep `close_timeout` small (the default 0.5 s): it is time an FPM worker
-  cannot take the next request.
-* `request_terminate_timeout` or `max_execution_time` can kill the worker
-  during the send; no event is guaranteed then.
-* After changing config, run `php artisan config:cache` again and reload
-  FPM if you use OPcache with `validate_timestamps=0`.
+* **The response is released first, then one send.** The package's
+  terminating callback sends nothing; the core's shutdown hook then sends
+  exactly once. Events reached the receiver 1.7-7.9 ms after the client had
+  the complete response.
+* **Receiver hanging:** each failing request held its worker for one
+  `close_timeout` (501-505 ms, one attempt per request). The client did not
+  wait for it (at most 44 ms extra, which is noise on the loaded test
+  machine). With 4 concurrent failing requests on 2 workers, the 3rd and 4th
+  waited for a free worker (about 0.52-0.95 s).
+* **Receiver down (connection refused):** the worker spent 0.6-475 ms in
+  the send in these runs; the client at most about 22 ms extra. Status codes
+  unchanged. The bound is **up to one `close_timeout` per failing request
+  (retries within it)**: the core retries a network error after a random
+  backoff inside the same `close_timeout`, so an unreachable BugCapsule can
+  hold the worker for the whole budget, by design.
+* **No leaks between requests:** tags stayed with their own request across
+  60 requests on 2 reused workers.
+* **`config:cache`** works under FPM. With OPcache and
+  `opcache.validate_timestamps=0`, FPM keeps using the old cached config
+  until it is reloaded: after `php artisan config:cache`, **reload FPM**
+  (a graceful reload is enough).
+* **Performance:** see
+  [support-matrix.md](support-matrix.md#php-fpm-and-opcache-measured-local).
+* **Proxy caveat:** the runs used a FastCGI client on 127.0.0.1, not nginx
+  or Apache; "complete for the client" means FastCGI's end-of-request
+  record. A web server that buffers, or an application that streams output
+  with PHP's own `flush()`, can change when bytes reach the browser; not
+  measured.
+
+Keep `close_timeout` small (the default 0.5 s): it is time an FPM worker
+cannot take the next request.
+
+Not tested under FPM: `request_terminate_timeout` or `max_execution_time`
+killing the worker during the send (no event is guaranteed then), a
+`close_timeout` above 0.5 s up to the 2 s cap, a real nginx or Apache in
+front, `pm = dynamic/ondemand`, Unix sockets, Linux, Laravel 12.
 
 ## `php artisan serve` and `php -S`
 
@@ -143,15 +183,25 @@ short list of shell variables (such as `APP_ENV` and `PATH`) to it, so put
 
 * An exception that escapes an artisan command is reported by Laravel's
   console kernel to the exception handler and captured. The exit code and
-  Laravel's output are unchanged.
+  Laravel's output are unchanged. It carries the command transaction's
+  trace (see [artisan.md](artisan.md#errors-and-tracing)).
 * Events are sent once by the core's shutdown hook at process exit, within
   one `close_timeout`. The terminating callback at the end of the command
   (`$app->handleCommand()` calls `Kernel::terminate()`) does not send.
-* No transaction is recorded for commands, and there is no per-command
-  scope.
-* `schedule:run` / `schedule:work`: not tested. Scheduled closures run in
-  the scheduler's own process; commands scheduled with `command()` run in
-  child processes, each with its own client.
+* Each command that is not excluded gets one `cli` transaction, from
+  Laravel's `CommandStarting` event to the console kernel's terminating
+  step (or PHP shutdown after `exit()`); nested `Artisan::call()` are child
+  spans. Long-running commands (`queue:work`, `schedule:work`, ...) are
+  excluded by default. There is no per-command scope: tags you set in a
+  command stay on the process scope. Details:
+  [artisan.md](artisan.md#command-transactions).
+* `schedule:run` gets a transaction; scheduled closures run in its process
+  and their errors are linked to it; commands scheduled with `command()`
+  run in child processes, each with its own client and transaction.
+  `schedule:work` was not tested.
+* An untrapped SIGINT/SIGTERM, `kill -9` or `timeout` ends the process
+  without shutdown code: nothing is sent (see
+  [artisan.md](artisan.md#cancellation-limits)).
 
 ## Queue workers
 
@@ -198,7 +248,7 @@ the real-application runs used the database driver with a SQLite file.
 | `queue:work`, Laravel's `Worker` | yes (mechanism `job`, `data.source` `queue`) | right after each job | at most one `close_timeout` per failing job; nothing per successful job; an idle worker holding events for retry pays at most one `close_timeout` per retry attempt (every 10 s), and each loop while a backlog drains can cost up to one `close_timeout`; other loops nothing | `true` |
 | `queue:work` with your own worker class | no (tags stay on the worker scope; `data.source` `console`) | at the next `Looping` or `WorkerStopping` | same bound | `false`, with a note |
 | `queue.enabled = false` | no | at process exit (the core's shutdown send) | at most one `close_timeout` at exit | `false` |
-| `dispatch_sync()` / `sync` driver | the caller's (request or command) | with the caller (end of the request or process) | as for HTTP or artisan | not applicable |
+| `dispatch_sync()` / `sync` driver | the caller's (request or command) | with the caller (end of the request or process); no `queue.process` transaction and no payload key | as for HTTP or artisan | not applicable |
 | Package inactive (disabled, no key, your disabled client) | none | nothing | none | `false` |
 
 Measured in the package tests (in-process `queue:work`, a socket that never
@@ -252,17 +302,66 @@ those numbers.
   guaranteed at exit. Sending such events at exit needs a change in the
   core SDK.
 
-Not covered yet (planned as the queue integration): a transaction per job
-attempt, retry and dead-letter metadata, producer-to-consumer trace
-linking. `queue:listen` (one process per job) and Horizon (`horizon:work`;
-whether it resolves the wrapped worker is not verified) were not tested.
+### Job attempts and trace propagation
+
+With `queue.tracing` on (the default), `runJob()` also runs each delivery
+attempt as one `queue.process` transaction, finished exactly once with its
+outcome (`ok`, `released`, `retry`, `dead_letter`, `failed`, `timeout`,
+or `cancelled` when the process exits inside the job). With
+`queue.propagate` on, jobs dispatched inside a trace carry `traceparent`
+under the payload key `bugcapsule` and the attempt continues that trace.
+Details: [queue.md](queue.md).
+
+* **Send rule for transactions.** A sampled attempt queues a transaction.
+  It counts as new (sent right after the job) only while the last send
+  delivered something; after a send that delivered nothing it waits for the
+  next new error event, the 10 s retry interval or the exit. With a hanging
+  receiver and `close_timeout` 0.5, 10 sampled successful jobs took 0.51 s
+  (one send attempt), and one failing job between two successful ones
+  1.01 s. Error events keep the rule above (one `close_timeout` per
+  failing job).
+* **Worker timeout.** The attempt is finished in Laravel's `JobTimedOut`
+  handler and sent at `WorkerStopping`, before Laravel kills its own
+  process (tested in child processes; exit status and rows as without the
+  package).
+* **SIGTERM** lets the running job finish; its attempt is sent at
+  `WorkerStopping` (tested).
+
+`queue:listen` (one process per job) was not tested. Horizon workers
+(`horizon:work`) use the same wrapped worker; the `horizon` master and
+supervisor processes run without the package. See
+[horizon.md](horizon.md#processes-master-supervisor-worker).
 
 ## Octane and other long-running servers
 
-Not supported and not tested: Octane (Swoole, RoadRunner, FrankenPHP) and
-custom loops that serve many HTTP requests in one process. The application
-and the package's singleton live across requests there. Use
-`BUGCAPSULE_ENABLED=false` under Octane until it is supported.
+**Laravel Octane** is covered by the package's Octane integration, on by
+default when `laravel/octane` 2.24 or later is installed (`BUGCAPSULE_OCTANE`, see
+[octane.md](octane.md)). In each worker:
+
+* every request, task and tick starts from the worker's clean scope, and
+  leftovers of an aborted request are reset at the next one;
+* events are sent after the server has the response (`OperationReleased`),
+  within one `close_timeout`; after a failed send, new sends wait for the
+  10 s retry interval, so an unreachable BugCapsule costs about one
+  `close_timeout` per worker per 10 s;
+* at `WorkerStopping` the package sends once within one `close_timeout`
+  and closes its client.
+
+Tested in-process against Octane 2.28.0's `Worker` with a fake server
+client, on Laravel 13.49.0 and 12.78.0, and on real servers: RoadRunner
+3.5.1 (Laravel 13.49.0 and 12.78.0) and FrankenPHP 1.14.3 (Laravel 13.49.0
+only), one worker, more than 1000 requests per run. FrankenPHP with
+Laravel 12 was not run; Swoole and OpenSwoole were not tested. An
+exception thrown while a streamed response is sent is captured without the
+request's tags and trace. `BUGCAPSULE_OCTANE=false` turns all of this
+off, including the per-request scope reset.
+See [support-matrix.md](support-matrix.md) and the
+[limitations](octane.md#limitations).
+
+**Other custom loops** that serve many HTTP requests in one process
+(without Octane) are not supported and not tested: the application and the
+package's singleton live across requests there, with no scope reset
+between them.
 
 ## Cancelled and timed-out requests
 
@@ -286,6 +385,8 @@ and the package's singleton live across requests there. Use
 ## Concurrency
 
 Each PHP request runs in its own process or FPM worker, with its own
-client and queue. Under `php -S` with `PHP_CLI_SERVER_WORKERS=4`, 48
+client and queue. An Octane worker handles one operation at a time and
+keeps one client for all of them (see
+[octane.md](octane.md#concurrency)). Under `php -S` with `PHP_CLI_SERVER_WORKERS=4`, 48
 concurrent requests (16 failing) gave exactly 16 events, each with only its
 own request's tags (see [support-matrix.md](support-matrix.md)).

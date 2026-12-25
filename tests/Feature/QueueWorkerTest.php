@@ -16,10 +16,10 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 
 /**
- * Base queue-worker support (D-php-10): a real `queue:work` on the database
+ * Base queue-worker support: a real `queue:work` on the database
  * driver (SQLite in memory). One isolated scope per job, a bounded flush
  * after each job, Laravel's retry/failed-job behaviour unchanged. Attempt
- * transactions, retry metadata and producer→consumer traces are D-php-16.
+ * transactions, retry metadata and producer→consumer traces are covered by QueueTracingTest.
  */
 final class QueueWorkerTest extends QueueTestCase
 {

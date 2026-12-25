@@ -1,0 +1,10 @@
+<?php
+
+declare(strict_types=1);
+
+// Test fixture `artisan` script (ARTISAN_BINARY): `php artisan <command>` runs the fixture app's console.
+$argv = ['app.php', 'artisan', ...array_slice($argv, 1)];
+$_SERVER['argv'] = $argv;
+$argc = \count($argv);
+
+require __DIR__ . '/app.php';

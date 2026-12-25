@@ -41,5 +41,11 @@
         <env name="BUGCAPSULE_TRACES_SAMPLE_RATE" value="" force="true"/>
         <env name="BUGCAPSULE_CLOSE_TIMEOUT" value="" force="true"/>
         <env name="BUGCAPSULE_TRUSTED_TRACE_ROUTES" value="" force="true"/>
+        <env name="BUGCAPSULE_QUEUE_TRACING" value="" force="true"/>
+        <env name="BUGCAPSULE_QUEUE_PROPAGATE" value="" force="true"/>
+        <env name="BUGCAPSULE_QUEUE_HORIZON" value="" force="true"/>
+        <env name="BUGCAPSULE_DATABASE_ENABLED" value="" force="true"/>
+        <env name="BUGCAPSULE_OCTANE" value="" force="true"/>
+        <env name="BUGCAPSULE_CONSOLE_ENABLED" value="" force="true"/>
     </php>
 </phpunit>

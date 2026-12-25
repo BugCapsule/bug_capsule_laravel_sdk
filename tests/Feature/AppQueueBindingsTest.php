@@ -57,6 +57,13 @@ final class AppQueueBindingsTest extends QueueTestCase
         $d = $this->app->make(\BugCapsule\Laravel\Integration::class)->diagnostics();
         self::assertTrue($d['active']);
         self::assertFalse($d['queue'], 'no per-job isolation with a worker the package did not install');
+        self::assertFalse($d['queueTracing'], 'no attempt transactions either');
+        self::assertSame(0, $d['queueCounters']['attempts']);
+        foreach ($this->memory->envelopes() as $envelope) {
+            foreach ($envelope['items'] as $item) {
+                self::assertNotSame('queue.process', $item['payload']['op'] ?? null);
+            }
+        }
         self::assertStringContainsString('queue.worker is the application\'s own class (' . AppOwnWorker::class . ')', implode(' ', $d['notes']));
     }
 }
