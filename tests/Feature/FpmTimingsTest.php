@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BugCapsule\Laravel\Tests\Feature;
+
+use BugCapsule\BugCapsule;
+use BugCapsule\Laravel\FpmTimings;
+use BugCapsule\Laravel\Http\TraceRequests;
+use BugCapsule\Laravel\Integration;
+use BugCapsule\Laravel\Tests\Support\TestCase;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Routing\Route;
+
+final class FpmTimingsTest extends TestCase
+{
+    protected bool $bindMemoryTransport = false;
+
+    private function request(): Request
+    {
+        $request = Request::create('/orders/PRIVATE?key=CANARY');
+        $request->setRouteResolver(static fn () => new Route('GET', 'orders/{id}', static fn () => null));
+
+        return $request;
+    }
+
+    public function testOnlyMatchedTemplateIdAndFixedFieldsLeaveTheRequest(): void
+    {
+        if (!extension_loaded('sockets') || DIRECTORY_SEPARATOR !== '/') {
+            self::markTestSkipped('Requires Unix datagrams');
+        }
+        BugCapsule::close();
+        $dir = realpath(sys_get_temp_dir()) . '/bcl-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0700);
+        $path = $dir . '/t';
+        $server = stream_socket_server('udg://' . $path, $errno, $error, STREAM_SERVER_BIND);
+        self::assertIsResource($server);
+        try {
+            stream_set_timeout($server, 1);
+            $timings = new FpmTimings($path, [17 => '/orders/{id}']);
+            $this->app->instance(FpmTimings::class, $timings);
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            (new TraceRequests($integration))->handle($this->request(), static fn () => new Response('ok', 201));
+            self::assertTrue($timings->lastAccepted);
+            self::assertTrue($integration->isDeferred());
+            $bytes = stream_socket_recvfrom($server, 256);
+            self::assertIsString($bytes);
+            self::assertSame(22, strlen($bytes));
+            self::assertSame(pack('CnCn', 1, 17, 0, 201), substr($bytes, 0, 6));
+            self::assertStringNotContainsString('PRIVATE', $bytes);
+            self::assertStringNotContainsString('CANARY', $bytes);
+        } finally {
+            fclose($server);
+            unlink($path);
+            rmdir($dir);
+        }
+    }
+
+    public function testUnknownRouteAndUnavailableSocketFallBackToFullClient(): void
+    {
+        foreach ([[1 => '/other'], [1 => '/orders/{id}']] as $routes) {
+            BugCapsule::close(0.0);
+            $timings = new FpmTimings('/missing/socket', $routes);
+            $this->app->instance(FpmTimings::class, $timings);
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            (new TraceRequests($integration))->handle($this->request(), static fn () => new Response('ok'));
+            self::assertFalse($integration->isDeferred());
+            self::assertNotTrue($timings->lastAccepted);
+            self::assertNull($integration->requestTransaction());
+        }
+    }
+
+    public function testClosingEitherClientCancelsDeferredDelivery(): void
+    {
+        foreach ([true, false] as $facade) {
+            BugCapsule::close(0.0);
+            $timings = new FpmTimings('/missing/socket', [1 => '/orders/{id}']);
+            $this->app->instance(FpmTimings::class, $timings);
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            (new TraceRequests($integration))->handle($this->request(), static function () use ($facade, $integration) {
+                $facade ? BugCapsule::close() : $integration->close();
+
+                return new Response('ok');
+            });
+            self::assertNull($timings->lastAccepted);
+            self::assertNull(BugCapsule::client());
+        }
+    }
+}
