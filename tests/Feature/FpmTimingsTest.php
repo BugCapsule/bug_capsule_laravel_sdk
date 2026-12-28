@@ -90,4 +90,23 @@ final class FpmTimingsTest extends TestCase
             self::assertNull(BugCapsule::client());
         }
     }
+
+    public function testCachedMissingKeyCannotBeReplacedByProcessEnvironment(): void
+    {
+        BugCapsule::close(0.0);
+        $old = getenv('BUGCAPSULE_INGEST_KEY', true);
+        try {
+            putenv('BUGCAPSULE_INGEST_KEY=' . self::KEY);
+            $this->app['config']->set('bugcapsule.ingest_key', null);
+            $timings = new FpmTimings('/missing/socket', [1 => '/orders/{id}']);
+            $this->app->instance(FpmTimings::class, $timings);
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            (new TraceRequests($integration))->handle($this->request(), static fn () => new Response('ok'));
+            self::assertNull($timings->lastAccepted);
+            self::assertFalse($integration->client()?->isEnabled());
+        } finally {
+            putenv($old === false ? 'BUGCAPSULE_INGEST_KEY' : 'BUGCAPSULE_INGEST_KEY=' . $old);
+        }
+    }
 }

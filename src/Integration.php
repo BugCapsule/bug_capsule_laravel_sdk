@@ -194,7 +194,7 @@ final class Integration
         if ($this->selected) {
             if ($this->app->bound(FpmTimings::class) && !$this->app->bound(TransportInterface::class)) {
                 try {
-                    $options = \BugCapsule\Options::resolve($this->settings()->coreOptions);
+                    $options = \BugCapsule\Options::resolve($this->settings()->coreOptions, []);
                     if ($options->enabled && !$options->errors && $options->tracesSampleRate > 0) {
                         $this->timings = $this->app->make(FpmTimings::class);
                         $this->startUs = (int) round(microtime(true) * 1e6);
