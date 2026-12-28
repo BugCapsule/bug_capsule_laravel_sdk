@@ -77,7 +77,7 @@ final class TraceRequests
                 try {
                     // RouteMatched normally named it already; this covers a
                     // route set on the request without the event.
-                    $this->integration->nameRequestFromRoute($request->route());
+                    $this->integration->nameUnmatchedRequest($request);
                     $this->integration->setRequestTransaction(null);
                     $client->finishRequest($status);
                 } catch (\Throwable) {

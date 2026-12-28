@@ -21,6 +21,28 @@ final class HttpRequestTest extends TestCase
         self::assertSame(1, \count(array_keys($global, TraceRequests::class, true)));
     }
 
+    public function testMatchedTemplateAvoidsCallingTheFallbackResolver(): void
+    {
+        $integration = $this->app->make(\BugCapsule\Laravel\Integration::class);
+        $client = $integration->client();
+        self::assertNotNull($client);
+        $tx = $client->startRequest(['method' => 'GET']);
+        $integration->setRequestTransaction($tx, 'GET');
+        $request = \Illuminate\Http\Request::create('/orders/42');
+        $calls = 0;
+        $request->setRouteResolver(static function () use (&$calls) {
+            ++$calls;
+
+            return new \Illuminate\Routing\Route('GET', 'orders/{id}', static fn () => null);
+        });
+        $integration->nameUnmatchedRequest($request);
+        $integration->nameUnmatchedRequest($request);
+        self::assertSame(1, $calls);
+        self::assertSame('GET /orders/{id}', $tx->getName());
+        $integration->setRequestTransaction(null);
+        $client->finishRequest(200);
+    }
+
     public function testSuccessIsOneOkTransactionWithRouteTemplate(): void
     {
         $this->get('/users/42?token=abc')->assertOk()->assertSee('user 42');

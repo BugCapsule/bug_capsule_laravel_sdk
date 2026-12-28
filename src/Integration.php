@@ -1012,9 +1012,19 @@ final class Integration
             $template = '/' . ltrim($uri, '/');
             $this->requestNamed = true;
             $this->request->setName($this->requestMethod . ' ' . $template);
-            $this->request->setTag('http.route', $template);
+            if ($this->request->sampled) {
+                $this->request->setTag('http.route', $template);
+            }
         } catch (\Throwable) {
             // naming is best effort
+        }
+    }
+
+    /** @internal Avoid resolving the route a second time after RouteMatched. */
+    public function nameUnmatchedRequest(Request $request): void
+    {
+        if ($this->request !== null && !$this->requestNamed) {
+            $this->nameRequestFromRoute($request->route());
         }
     }
 
