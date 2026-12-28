@@ -114,6 +114,11 @@ final class BugCapsuleServiceProvider extends ServiceProvider
 
         if ($settings->httpEnabled) {
             $integration->once('http', function () use ($integration): void {
+                // The kernel resolves middleware again during termination. All request
+                // state lives on the stack. Keep an application's own binding intact.
+                if (!$this->app->bound(TraceRequests::class)) {
+                    $this->app->singleton(TraceRequests::class, static fn (): TraceRequests => new TraceRequests($integration));
+                }
                 // Class name only: illuminate/routing is part of every Laravel app.
                 $this->app->make(Dispatcher::class)->listen('Illuminate\\Routing\\Events\\RouteMatched', static function (object $event) use ($integration): void {
                     $integration->nameRequestFromRoute($event->route ?? null);
@@ -205,7 +210,7 @@ final class BugCapsuleServiceProvider extends ServiceProvider
 
         $this->registerDatabase($integration);
 
-        if ($settings->octaneEnabled && OctaneLifecycle::available()) {
+        if (\PHP_SAPI !== 'fpm-fcgi' && $settings->octaneEnabled && OctaneLifecycle::available()) {
             $integration->once('octane', function () use ($integration): void {
                 // Listeners only fire inside an Octane worker; elsewhere (FPM,
                 // artisan, queue:work) they are never called.

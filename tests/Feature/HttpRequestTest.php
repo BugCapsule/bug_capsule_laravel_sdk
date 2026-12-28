@@ -21,6 +21,11 @@ final class HttpRequestTest extends TestCase
         self::assertSame(1, \count(array_keys($global, TraceRequests::class, true)));
     }
 
+    public function testTerminationReusesTheStatelessMiddleware(): void
+    {
+        self::assertSame($this->app->make(TraceRequests::class), $this->app->make(TraceRequests::class));
+    }
+
     public function testMatchedTemplateAvoidsCallingTheFallbackResolver(): void
     {
         $integration = $this->app->make(\BugCapsule\Laravel\Integration::class);
