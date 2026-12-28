@@ -1034,3 +1034,23 @@ These are planned as separate pieces and are **not** in this version:
   and scheduled commands are covered, see
   [docs/artisan.md](docs/artisan.md#scheduled-tasks)), Laravel
   `Http` client spans, log channels: none.
+
+### Optional FPM preload and relay experiments
+
+On a dedicated PHP-FPM master with one Composer project using laravel/framework, set opcache.preload to the absolute path of vendor/bugcapsule/laravel/examples/preload-framework.php. Restart the master after each deploy. This script compiles the SDK and the service provider, queue and query event declarations used during boot. It does not boot the application. For split Illuminate packages use examples/preload.php.
+
+For the optional local relay, review vendor/bugcapsule/sdk/docs/fpm-relay.md and configure the dedicated worker first. In the application provider register a singleton for the transport using the same endpoint and key as the worker. Put the private socket path in a separate application config file so config:cache can preserve it.
+
+```php
+$this->app->singleton(\BugCapsule\Transport\TransportInterface::class, static function () {
+    $url = config('bugcapsule.url') ?? \BugCapsule\Options::DEFAULT_URL;
+    $endpoint = \BugCapsule\Options::endpointFor($url)['endpoint'];
+    return new \BugCapsule\Transport\LocalRelay(
+        config('services.bugcapsule.socket'),
+        config('bugcapsule.ingest_key'),
+        $endpoint
+    );
+});
+```
+
+The existing Laravel middleware still owns request start and completion. The worker must run the same SDK build. In this mode sent counts indicate local admission. Monitor forwarding failures separately.
