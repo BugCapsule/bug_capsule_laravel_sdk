@@ -130,6 +130,71 @@ final class Integration
     /** @var \WeakReference<Client>|null the client $workerScope was copied from */
     private ?\WeakReference $workerScopeOf = null;
 
+    private bool $deferred = false;
+    private ?Request $deferredRequest = null;
+    private bool $selected = false;
+
+    /** @internal For a single, immutable FPM application per PHP lifecycle. */
+    public function deferFpm(): bool
+    {
+        if ($this->initialized || $this->deferred || !class_exists(\BugCapsule\FpmTrace::class)) {
+            return false;
+        }
+        $settings = $this->settings();
+        $rate = $settings->coreOptions['tracesSampleRate'] ?? null;
+        if (!$settings->enabled || $settings->errors || !$settings->httpEnabled
+            || $settings->beforeSend !== null || $settings->beforeSendTransaction !== null
+            || $settings->trustedTraceRoutes !== [] || (!\is_float($rate) && !\is_int($rate))
+            || !is_finite($rate) || $rate <= 0 || $rate > 1) {
+            return false;
+        }
+
+        return $this->deferred = BugCapsule::deferFramework(function (): ?Client {
+            $this->deferred = false;
+            $client = $this->init();
+            $request = $this->deferredRequest;
+            if ($client !== null && $request !== null) {
+                $method = strtoupper($request->getMethod());
+                $tx = $client->openRequest([
+                    'method' => $method,
+                    'headers' => ['traceparent' => $request->headers->all('traceparent')],
+                    'tags' => ['framework' => self::FRAMEWORK_TAG],
+                ], $this->selected);
+                $this->setRequestTransaction($tx, $method);
+                $this->nameUnmatchedRequest($request);
+            }
+
+            return $client;
+        });
+    }
+
+    /** @internal */
+    public function isDeferred(): bool
+    {
+        return $this->deferred;
+    }
+
+    /** @internal */
+    public function startDeferred(Request $request): void
+    {
+        $this->deferredRequest = $request;
+        $rate = $this->settings()->coreOptions['tracesSampleRate'];
+        $this->selected = \BugCapsule\Tracing\Internal\Ids::unit() < $rate;
+        if ($this->selected) {
+            $this->client();
+        }
+    }
+
+    /** @internal */
+    public function endDeferred(?int $status): void
+    {
+        $this->deferredRequest = null;
+        if ($this->request !== null) {
+            $this->setRequestTransaction(null);
+            $this->client?->finishRequest($status);
+        }
+    }
+
     public function __construct(private readonly Container $app)
     {
     }
@@ -137,6 +202,9 @@ final class Integration
     /** Creates the client on first call; later calls return the same one (or null when off). */
     public function init(): ?Client
     {
+        if ($this->deferred) {
+            return BugCapsule::client();
+        }
         if ($this->initialized) {
             return $this->client();
         }
@@ -205,6 +273,9 @@ final class Integration
      */
     public function client(): ?Client
     {
+        if ($this->deferred) {
+            return BugCapsule::client();
+        }
         $c = $this->client;
         if ($c !== null && $this->clientSource === 'package' && !$c->isEnabled()) {
             $default = BugCapsule::client();
@@ -975,6 +1046,9 @@ final class Integration
      */
     public function requestTransaction(): ?Transaction
     {
+        if ($this->deferredRequest !== null && $this->deferred) {
+            $this->client();
+        }
         return $this->request;
     }
 

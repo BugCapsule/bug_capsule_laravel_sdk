@@ -88,8 +88,9 @@ final class BugCapsuleServiceProvider extends ServiceProvider
             return;
         }
         $integration = $this->app->make(Integration::class);
-        $client = $integration->init();
-        if ($client === null || !$client->isEnabled()) {
+        $lazy = \PHP_SAPI === 'fpm-fcgi' && $this->app->make(\Illuminate\Contracts\Config\Repository::class)->get('bugcapsule.fpm_lazy_client') === true
+            && $integration->deferFpm();
+        if (!$lazy && !($integration->init()?->isEnabled() ?? false)) {
             return; // off: nothing is hooked into the application
         }
         $settings = $integration->settings();
@@ -249,13 +250,12 @@ final class BugCapsuleServiceProvider extends ServiceProvider
     private function registerDatabase(Integration $integration): void
     {
         $settings = $integration->settings();
-        $client = $integration->client();
         if (!$settings->databaseEnabled) {
             $integration->databaseNotRegistered('database.enabled is false');
 
             return;
         }
-        if ($client === null || $client->options()->tracesSampleRate <= 0.0) {
+        if (!$integration->isDeferred() && ($integration->client()?->options()->tracesSampleRate ?? 0) <= 0.0) {
             $integration->databaseNotRegistered('traces_sample_rate is 0');
 
             return;

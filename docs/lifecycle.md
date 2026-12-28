@@ -390,3 +390,9 @@ keeps one client for all of them (see
 [octane.md](octane.md#concurrency)). Under `php -S` with `PHP_CLI_SERVER_WORKERS=4`, 48
 concurrent requests (16 failing) gave exactly 16 events, each with only its
 own request's tags (see [support-matrix.md](support-matrix.md)).
+
+## Experimental lazy client on PHP-FPM
+
+For dedicated FPM pools with immutable configuration and the matching core SDK, set BUGCAPSULE_FPM_LAZY_CLIENT=true, cache the configuration again and restart the pool. Existing published config files need an explicit fpm_lazy_client boolean. Leave this option off on other servers. It has no effect in Artisan or Octane.
+
+With a valid positive sampling rate the middleware makes one sampling decision. Selected requests start tracing immediately. On other requests the facade, error handler, query and queue hooks can initialize the client on demand. A route resolved before activation is looked up from the current Laravel request. No raw request path is used. The regular eager path is used with custom send hooks, trusted trace routes or an existing client. Client configuration errors may only appear on first use, so validate the deployment with the doctor command and a controlled exception. Verify database spans, queue propagation, matched templates and uncaught exceptions before rollout. Set the flag to false, rebuild config and restart to revert.
