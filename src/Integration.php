@@ -159,14 +159,18 @@ final class Integration
             $client = $this->init();
             $request = $this->deferredRequest;
             if ($client !== null && $request !== null) {
-                $method = strtoupper($request->getMethod());
-                $tx = $client->openRequest([
-                    'method' => $method,
-                    'headers' => ['traceparent' => $request->headers->all('traceparent')],
-                    'tags' => ['framework' => self::FRAMEWORK_TAG],
-                ], $this->selected);
-                $this->setRequestTransaction($tx, $method);
-                $this->nameUnmatchedRequest($request);
+                try {
+                    $method = strtoupper($request->getMethod());
+                    $tx = $client->openRequest([
+                        'method' => $method,
+                        'headers' => ['traceparent' => $request->headers->all('traceparent')],
+                        'tags' => ['framework' => self::FRAMEWORK_TAG],
+                    ], $this->selected);
+                    $this->setRequestTransaction($tx, $method);
+                    $this->nameUnmatchedRequest($request);
+                } catch (\Throwable) {
+                    // A host's route resolver must never replace its response or exception.
+                }
             }
 
             return $client;
@@ -214,8 +218,11 @@ final class Integration
     public function endDeferred(?int $status): void
     {
         if ($this->timings !== null && $this->deferred && $this->pendingInitializer?->get() !== null && $this->deferredRequest !== null) {
-            if ($status === null || !$this->timings->submit($this->deferredRequest, $status, $this->startUs, $this->startNs)) {
-                $this->client();
+            $pending = fn (): bool => $this->deferred && $this->pendingInitializer?->get() !== null;
+            if ($status === null || !$this->timings->submit($this->deferredRequest, $status, $this->startUs, $this->startNs, $pending)) {
+                if ($pending()) {
+                    $this->client();
+                }
             }
         }
         $this->timings = null;

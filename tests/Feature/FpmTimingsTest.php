@@ -109,4 +109,47 @@ final class FpmTimingsTest extends TestCase
             putenv($old === false ? 'BUGCAPSULE_INGEST_KEY' : 'BUGCAPSULE_INGEST_KEY=' . $old);
         }
     }
+
+    public function testRouteResolutionCannotResurrectOrDuplicateCollection(): void
+    {
+        foreach ([true, false] as $close) {
+            BugCapsule::close(0.0);
+            $timings = new FpmTimings('/missing/socket', [1 => '/orders/{id}']);
+            $this->app->instance(FpmTimings::class, $timings);
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            $request = $this->request();
+            $request->setRouteResolver(static function () use ($close) {
+                $close ? BugCapsule::close(0.0) : BugCapsule::client();
+
+                return new Route('GET', 'orders/{id}', static fn () => null);
+            });
+            (new TraceRequests($integration))->handle($request, static fn () => new Response('ok'));
+            self::assertNull($timings->lastAccepted);
+            self::assertNull($integration->requestTransaction());
+        }
+    }
+
+    public function testBrokenResolverCannotReplaceResponseOrApplicationException(): void
+    {
+        foreach ([true, false] as $throws) {
+            BugCapsule::close(0.0);
+            $this->app->instance(FpmTimings::class, new FpmTimings('/missing/socket', [1 => '/orders/{id}']));
+            $integration = new Integration($this->app);
+            self::assertTrue($integration->deferFpm());
+            $request = $this->request();
+            $request->setRouteResolver(static fn () => throw new \RuntimeException('bad resolver'));
+            $result = new Response('created', 201);
+            $error = new \RuntimeException('application');
+            try {
+                $actual = (new TraceRequests($integration))->handle($request, static fn () => $throws ? throw $error : $result);
+                self::assertFalse($throws);
+                self::assertSame($result, $actual);
+            } catch (\RuntimeException $e) {
+                self::assertTrue($throws);
+                self::assertSame($error, $e);
+            }
+            self::assertNull($integration->requestTransaction());
+        }
+    }
 }

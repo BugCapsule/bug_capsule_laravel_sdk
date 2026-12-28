@@ -18,7 +18,7 @@ final class FpmTimings
     }
 
     /** @internal False requests a full transaction instead. */
-    public function submit(Request $request, int $status, int $start, int $clock): bool
+    public function submit(Request $request, int $status, int $start, int $clock, \Closure $pending): bool
     {
         try {
             $route = $request->route();
@@ -30,8 +30,13 @@ final class FpmTimings
             if (!\is_int($id) || $id < 1 || $id > 65535) {
                 return false;
             }
+            $method = strtoupper($request->getMethod());
+            // Request and route callbacks may have closed the SDK or started a full trace.
+            if (!$pending()) {
+                return false;
+            }
             $this->lastAccepted = FpmTrace::send(
-                $this->socket, $id, strtoupper($request->getMethod()), $status,
+                $this->socket, $id, $method, $status,
                 $start, intdiv(hrtime(true) - $clock, 1000),
             );
 
