@@ -245,6 +245,7 @@ Set the variables in your environment or your untracked `.env` file
 
 | Variable | Config key | Default | Meaning |
 |---|---|---|---|
+| `BUGCAPSULE_FPM_LAZY_CLIENT` | `fpm_lazy_client` | `false` | Defer client creation on unsampled requests in dedicated PHP-FPM pools with immutable settings. See [lifecycle](docs/lifecycle.md) before enabling. Rebuild cached configuration and restart the pool. |
 | `BUGCAPSULE_ENABLED` | `enabled` | `true` | `false`, `0`, `off` or `no` turns the package off; `true`, `1`, `on`, `yes`, an empty value, `null` or `(null)` (Laravel reads these two as "not set") keep it on. **Any other value** (for example `disabled` or a typo) also turns it **off**, with the warning `enabled must be a boolean; using false` |
 | `BUGCAPSULE_INGEST_KEY` | `ingest_key` | none | **Required.** The project's ingest key. Use an ingest key only, never an account or API token |
 | `BUGCAPSULE_SERVICE` | `service` | none | **Required.** Name of this service, `[A-Za-z0-9_.-]`, 1-100 characters, for example `checkout` |
