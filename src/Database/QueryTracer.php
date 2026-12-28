@@ -94,10 +94,7 @@ final class QueryTracer
         private readonly array $models,
         private readonly int $repeatThreshold,
     ) {
-        $this->connections = new \WeakMap();
-        $this->hooked = new \WeakMap();
-        $this->repeats = new \WeakMap();
-        $this->roots = new \WeakMap();
+        // Allocate weak maps only when a connection or query actually uses them.
     }
 
     /** Adds the beforeExecuting callback to a connection, once per connection object. */
@@ -108,6 +105,7 @@ final class QueryTracer
             return;
         }
         try {
+            $this->hooked ??= new \WeakMap();
             $this->hooked[$connection] = true;
             $this->counters['connections']++;
             $tracer = $this;
@@ -261,7 +259,7 @@ final class QueryTracer
     public function settleAll(): void
     {
         try {
-            foreach ($this->connections as $connection => $state) {
+            foreach ($this->connections ?? [] as $connection => $state) {
                 if ($state->queries !== []) {
                     $this->settle($connection, $state, 0);
                 }
@@ -280,13 +278,13 @@ final class QueryTracer
     public function endScope(): void
     {
         // No database work in this scope. Preserve all three empty maps.
-        if (\count($this->connections) === 0 && \count($this->repeats) === 0 && \count($this->roots) === 0) {
+        if (\count($this->connections ?? []) === 0 && \count($this->repeats ?? []) === 0 && \count($this->roots ?? []) === 0) {
             return;
         }
 
         try {
             $this->writeRepeatTags();
-            foreach ($this->connections as $state) {
+            foreach ($this->connections ?? [] as $state) {
                 foreach (array_reverse($state->queries) as [$span]) {
                     $this->fail($span);
                 }
@@ -296,9 +294,9 @@ final class QueryTracer
         } catch (\Throwable) {
             // never break the application
         } finally {
-            $this->connections = new \WeakMap();
-            $this->repeats = new \WeakMap();
-            $this->roots = new \WeakMap();
+            unset($this->connections);
+            unset($this->repeats);
+            unset($this->roots);
         }
     }
 
@@ -312,7 +310,7 @@ final class QueryTracer
     public function openSpans(): int
     {
         $n = 0;
-        foreach ($this->connections as $state) {
+        foreach ($this->connections ?? [] as $state) {
             $n += \count($state->queries) + \count($state->transactions);
         }
 
@@ -322,7 +320,7 @@ final class QueryTracer
     /** Transactions that currently have repeat counts (tests: bounded memory). */
     public function trackedRoots(): int
     {
-        return \count($this->repeats);
+        return \count($this->repeats ?? []);
     }
 
     // ------------------------------------------------------------ internals
@@ -333,6 +331,7 @@ final class QueryTracer
         if ($state === null) {
             $driver = method_exists($connection, 'getDriverName') ? $connection->getDriverName() : null;
             $state = new ConnectionState(\is_string($driver) ? (self::SYSTEMS[$driver] ?? 'other_sql') : 'other_sql');
+            $this->connections ??= new \WeakMap();
             $this->connections[$connection] = $state;
         }
 
@@ -404,6 +403,7 @@ final class QueryTracer
         $root = $this->rootOf($active);
         $r = $this->repeats[$root] ?? null;
         if ($r === null) {
+            $this->repeats ??= new \WeakMap();
             if (\count($this->repeats) >= self::MAX_ROOTS) {
                 $this->evictRoot();
             }
@@ -459,6 +459,7 @@ final class QueryTracer
             $request = $this->integration->requestTransaction();
             $root = $request !== null && $request->traceId === $span->traceId && !$request->isFinished() ? $request : $span;
         }
+        $this->roots ??= new \WeakMap();
         if (\count($this->roots) >= self::MAX_ROOT_CACHE) {
             $this->roots = new \WeakMap();
         }
@@ -499,7 +500,7 @@ final class QueryTracer
     private function evictRoot(): void
     {
         $request = $this->integration->requestTransaction();
-        foreach ($this->repeats as $root => $r) {
+        foreach ($this->repeats ?? [] as $root => $r) {
             if ($root === $request) {
                 continue;
             }
@@ -515,7 +516,7 @@ final class QueryTracer
 
     private function writeRepeatTags(): void
     {
-        foreach ($this->repeats as $root => $r) {
+        foreach ($this->repeats ?? [] as $root => $r) {
             if ($r->dirty && $root instanceof Transaction && !$root->isFinished()) {
                 self::writeTags($root, $r, true);
             }

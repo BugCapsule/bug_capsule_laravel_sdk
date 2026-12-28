@@ -18,6 +18,22 @@ use Illuminate\Support\Facades\DB;
  */
 final class DatabaseScopeResetRequestTest extends DatabaseTestCase
 {
+    public function testUnusedQueryTracerNeedsNoMapsAcrossScopeChanges(): void
+    {
+        $tracer = new \BugCapsule\Laravel\Database\QueryTracer(
+            $this->app->make(Integration::class), [], 5
+        );
+        for ($i = 0; $i < 3; ++$i) {
+            $tracer->settleAll();
+            $tracer->endScope();
+            self::assertSame(0, $tracer->openSpans());
+            self::assertSame(0, $tracer->trackedRoots());
+            foreach (['connections', 'repeats', 'roots', 'hooked'] as $field) {
+                self::assertFalse((new \ReflectionProperty($tracer, $field))->isInitialized($tracer));
+            }
+        }
+    }
+
     protected function tearDown(): void
     {
         if (DB::transactionLevel() > 0) {
