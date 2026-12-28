@@ -279,6 +279,11 @@ final class QueryTracer
      */
     public function endScope(): void
     {
+        // No database work in this scope. Preserve all three empty maps.
+        if (\count($this->connections) === 0 && \count($this->repeats) === 0 && \count($this->roots) === 0) {
+            return;
+        }
+
         try {
             $this->writeRepeatTags();
             foreach ($this->connections as $state) {
