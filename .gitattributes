@@ -3,6 +3,7 @@
 # and to GitHub's dist zips. Anchor folder rules with a leading "/".
 /.env export-ignore
 /.env.* export-ignore
+/.git export-ignore
 /.gitattributes export-ignore
 /.github export-ignore
 /.gitignore export-ignore

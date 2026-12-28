@@ -7,8 +7,7 @@ sends both to BugCapsule. All capturing, filtering and sending is done by
 the core; this package only wires it into Laravel. It works without a
 BugCapsule mobile or web SDK.
 
-> **Status: experimental, local only, not published.** The API and the
-> config keys may still change. Do not use it in production yet.
+> **Version 0.1.0** is distributed as a signed Composer artifact under the Bug Capsule Proprietary License. Use requires written permission from Bug Capsule. Check the support matrix before deployment. The optional PHP-FPM timing worker is experimental.
 >
 > **It sends events by default.** When it is enabled and has an ingest key
 > and a service name, events go to `https://api.bugcapsule.com` unless
@@ -134,7 +133,7 @@ filters. Do not put request data there.
 |---|---|---|
 | PHP | `^8.3` (from the core) | 8.4.23 on macOS arm64: CLI, `php -S` and PHP-FPM (FPM local, no real web server) |
 | Laravel | `illuminate/*` `^12.0 \|\| ^13.0` | 13.49.0 (package tests and a real `laravel/laravel` 13.11.0 application); 12.78.0 (package tests, plus real `laravel/laravel` 12.12.2 applications for the queue scenarios and Octane on RoadRunner) |
-| Core | `bugcapsule/sdk` `^0.1.0-dev` | 0.1.0-dev |
+| Core | `bugcapsule/sdk` `^0.1.0` | 0.1.0 |
 | Composer | 2 | 2.11.4 |
 | Laravel Octane | optional; 2.24 or later | 2.28.0 with RoadRunner 3.5.1 (Laravel 13 and 12) and FrankenPHP 1.14.3 (Laravel 13), one worker; Swoole not tested (see [docs/octane.md](docs/octane.md)) |
 
@@ -151,30 +150,21 @@ Full table, sources and dates: [docs/support-matrix.md](docs/support-matrix.md).
 
 ## Install
 
-The package is **not on Packagist**, and neither is the core. On
-2026-12-24 the names `bugcapsule/laravel` and `bugcapsule/sdk` were free on
-Packagist (no `bugcapsule` vendor). They are not reserved. Once published,
-the install would be:
-
-```sh
-composer require bugcapsule/laravel
-```
-
-Until then, install both packages from local copies. Both need Composer 2.
+Use Composer 2 with ext-zip. Download the signed package files below. The repository type is `artifact`. There is no public Packagist dependency for BugCapsule.
 
 ### From built zips (recommended)
 
-You get two zips, each with a `.sha256` file:
-`bugcapsule-sdk-0.1.0-dev.zip` (the core) and
-`bugcapsule-laravel-0.1.0-dev.zip` (this package). How to build the second
-one: [docs/packaging.md](docs/packaging.md).
+- [bugcapsule-sdk-0.1.0.zip](https://docs.bugcapsule.com/assets/downloads/bugcapsule-sdk-0.1.0.zip) · [signature](https://docs.bugcapsule.com/assets/downloads/bugcapsule-sdk-0.1.0.zip.asc) · [checksum](https://docs.bugcapsule.com/assets/downloads/bugcapsule-sdk-0.1.0.zip.sha256)
+- [bugcapsule-laravel-0.1.0.zip](https://docs.bugcapsule.com/assets/downloads/bugcapsule-laravel-0.1.0.zip) · [signature](https://docs.bugcapsule.com/assets/downloads/bugcapsule-laravel-0.1.0.zip.asc) · [checksum](https://docs.bugcapsule.com/assets/downloads/bugcapsule-laravel-0.1.0.zip.sha256)
+
+Verify the [release key](https://docs.bugcapsule.com/assets/downloads/bugcapsule-releases.asc) against a trusted fingerprint before importing it. For each zip, run `gpg --verify FILE.zip.asc FILE.zip`. Stop if verification fails.
 
 1. Check both zips, then put the two zips (without the `.sha256` files) in a
    folder of your project, for example `artifacts/`:
 
    ```sh
-   shasum -a 256 -c bugcapsule-sdk-0.1.0-dev.zip.sha256
-   shasum -a 256 -c bugcapsule-laravel-0.1.0-dev.zip.sha256
+   shasum -a 256 -c bugcapsule-sdk-0.1.0.zip.sha256
+   shasum -a 256 -c bugcapsule-laravel-0.1.0.zip.sha256
    ```
 
 2. Add an `artifact` repository to your project's `composer.json` (merge
@@ -191,17 +181,10 @@ one: [docs/packaging.md](docs/packaging.md).
 3. Require **both** packages with their exact versions:
 
    ```sh
-   composer require bugcapsule/sdk:0.1.0-dev bugcapsule/laravel:0.1.0-dev
+   composer require bugcapsule/sdk:0.1.0 bugcapsule/laravel:0.1.0
    ```
 
-   Requiring only `bugcapsule/laravel:0.1.0-dev` fails with a stable
-   `minimum-stability` (Laravel's default), because the core is a `-dev`
-   version: `bugcapsule/laravel 0.1.0-dev requires bugcapsule/sdk
-   ^0.1.0-dev -> found bugcapsule/sdk[0.1.0-dev] but it does not match your
-   minimum-stability`. Without a version, `composer require
-   bugcapsule/laravel` fails earlier with `Could not find a version of
-   package bugcapsule/laravel matching your minimum-stability (stable)`.
-   Naming both exact versions works without changing `minimum-stability`.
+   Both archives must be available together. Keep Composer’s default stable minimum.
 
 Composer reads every zip in that folder. Keep one zip per package version
 there, and give every new build a new version.
@@ -218,7 +201,7 @@ a checkout of this package:
         {
             "type": "path",
             "url": "../bug_capsule_laravel_sdk",
-            "options": { "symlink": false, "versions": { "bugcapsule/laravel": "0.1.0-dev" } }
+            "options": { "symlink": false, "versions": { "bugcapsule/laravel": "0.1.0" } }
         }
     ]
 }
@@ -950,11 +933,11 @@ in every case below; only the time spent sending grows, and it is bounded.
 
 | `bugcapsule/laravel` | `bugcapsule/sdk` (core) | Laravel | PHP |
 |---|---|---|---|
-| 0.1.0-dev | 0.1.0-dev (`^0.1.0-dev`) | 12.x and 13.x (`illuminate/*` `^12.0 \|\| ^13.0`); tested 13.49.0 and 12.78.0 | `^8.3`; tested 8.4.23 only |
+| 0.1.0 | 0.1.0 (`^0.1.0`) | 12.x and 13.x (`illuminate/*` `^12.0 \|\| ^13.0`); tested 13.49.0 and 12.78.0 | `^8.3`; tested 8.4.23 only |
 
 ## Upgrade
 
-0.1.0-dev is the first version. For later versions:
+0.1.0 is the first version. For later versions:
 
 1. Read [CHANGELOG.md](CHANGELOG.md).
 2. Put the new zips (core and package) in `artifacts/`, keep the previous
@@ -969,7 +952,7 @@ If something goes wrong, follow [Rollback](#rollback).
 
 ## Known limitations
 
-* **Not published.** Install from built zips or a checkout only.
+* **Signed download.** Use the two versioned Composer artifacts linked above.
 * **PHP-FPM: experimental (local).** Tested on PHP 8.4.23 FPM on macOS
   arm64, FastCGI on 127.0.0.1, no real web server. Not tested:
   `request_terminate_timeout` killing a worker during a send, the 2 s

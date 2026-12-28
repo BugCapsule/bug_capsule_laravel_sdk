@@ -1,7 +1,6 @@
 # Laravel Horizon with `bugcapsule/laravel`
 
-Checked: **2026-12-25**. Package status: **experimental, local only, not
-published.** Statements marked *not tested* come from reading the Laravel
+Checked: **2026-12-25**. Package status: **0.1.0, signed Composer artifact.** Statements marked *not tested* come from reading the Laravel
 and Horizon source, not from a run.
 
 [Laravel Horizon](https://laravel.com/docs/13.x/horizon) runs your Redis

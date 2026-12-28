@@ -1,7 +1,6 @@
 # Laravel Octane
 
-Checked: **2026-12-25**. Package status: **experimental, local only, not
-published.** Statements marked *not tested* or *from the source* come from
+Checked: **2026-12-25**. Package status: **0.1.0, signed Composer artifact.** Statements marked *not tested* or *from the source* come from
 reading the Laravel Octane source, not from a run.
 
 `bugcapsule/laravel` supports Laravel Octane workers: every request, task

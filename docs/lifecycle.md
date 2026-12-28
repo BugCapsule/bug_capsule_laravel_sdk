@@ -1,7 +1,7 @@
 # Lifecycle: when `bugcapsule/laravel` captures and sends
 
 Checked: **2026-12-24** (queue and Octane sections: **2026-12-25**). Package status:
-**experimental, local only, not published.** Statements marked *not tested* come from reading the Laravel
+**0.1.0, signed Composer artifact.** Statements marked *not tested* come from reading the Laravel
 and Symfony source, not from a run.
 
 ## Contents

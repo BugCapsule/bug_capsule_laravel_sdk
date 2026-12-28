@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Builds the distributable zip of bugcapsule/laravel from this checkout
  * (the same steps as the core SDK's tests/Package/build-artifact.php).
  *
- *     php tests/Package/build-artifact.php --composer=<path to composer.phar> --out=<dir outside the checkout> [--version=0.1.0-dev]
+ *     php tests/Package/build-artifact.php --composer=<path to composer.phar> --out=<dir outside the checkout> [--version=0.1.0]
  *
  * 1. `composer archive --format=zip` applies the export-ignore rules of
  *    .gitattributes and composer.json "archive.exclude".
@@ -25,7 +25,7 @@ declare(strict_types=1);
  */
 
 /** Keep equal to Tests\Feature\PackageArtifactTest::SHIPPED_TOP_LEVEL. */
-const SHIPPED = ['CHANGELOG.md', 'README.md', 'composer.json', 'config', 'docs', 'examples', 'src'];
+const SHIPPED = ['CHANGELOG.md', 'LICENSE', 'README.md', 'composer.json', 'config', 'docs', 'examples', 'src'];
 
 function fail(string $message): never
 {
@@ -102,7 +102,7 @@ function removeTree(string $dir): void
 $opts = getopt('', ['composer:', 'out:', 'version::']);
 $composer = is_string($opts['composer'] ?? null) ? $opts['composer'] : '';
 $out = is_string($opts['out'] ?? null) ? $opts['out'] : '';
-$version = is_string($opts['version'] ?? null) ? $opts['version'] : '0.1.0-dev';
+$version = is_string($opts['version'] ?? null) ? $opts['version'] : '0.1.0';
 
 if ($composer === '' || !is_file($composer)) {
     fail('--composer must point to composer.phar');
