@@ -1,7 +1,7 @@
 # Support matrix: `bugcapsule/laravel`
 
 Checked: **2026-12-24** (queue, Horizon and Octane rows: **2026-12-25**). Package status:
-**experimental, local only, not published.** Nothing on this page is a stable support claim.
+**0.1.0, signed Composer artifact.** The tables below record earlier validation results. Only the configurations tested for this release are covered. The optional FPM timing paths remain experimental.
 
 The levels are the core's (see the core's `docs/support-matrix.md`):
 **Proposed** (intended, not tested), **Experimental (local)** (tested
@@ -14,7 +14,7 @@ locally by this package's tests and a local Laravel project, no CI),
 | Package | Constraint |
 |---|---|
 | `php` | `^8.3` |
-| `bugcapsule/sdk` (core) | `^0.1.0-dev` (install the exact `0.1.0-dev`, see the README) |
+| `bugcapsule/sdk` (core) | `^0.1.0` (install the exact `0.1.0`, see the README) |
 | `illuminate/contracts`, `illuminate/http`, `illuminate/support`, `illuminate/console` | `^12.0 \|\| ^13.0` (`illuminate/console` added with the Artisan integration; part of `laravel/framework`) |
 | `laravel/octane` | optional (`suggest` only, not required); when installed **2.24 or later** (`conflict` `<2.24`); tested 2.28.0, which needs laravel/framework `^12.69 \|\| ^13.30` |
 
@@ -121,7 +121,7 @@ in the same round. Not production figures.
 
 | `bugcapsule/laravel` | `bugcapsule/sdk` | Laravel | PHP |
 |---|---|---|---|
-| 0.1.0-dev | 0.1.0-dev | 12.x, 13.x | `^8.3` (tested 8.4.23) |
+| 0.1.0 | 0.1.0 | 12.x, 13.x | `^8.3` (tested 8.4.23) |
 
 ## Laravel versions (official)
 

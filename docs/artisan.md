@@ -1,7 +1,6 @@
 # Artisan integration
 
-Checked: **2026-12-25**. Package status: **experimental, local only, not
-published.** The command names, options and config keys below may still
+Checked: **2026-12-25**. Package status: **0.1.0, signed Composer artifact.** The command names, options and config keys below may still
 change.
 
 `bugcapsule/laravel` adds these for the console:

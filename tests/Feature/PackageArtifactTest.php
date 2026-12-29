@@ -15,8 +15,8 @@ use PHPUnit\Framework\TestCase;
 final class PackageArtifactTest extends TestCase
 {
     /** Keep equal to SHIPPED in tests/Package/build-artifact.php. */
-    private const SHIPPED_TOP_LEVEL = ['CHANGELOG.md', 'README.md', 'composer.json', 'config', 'docs', 'examples', 'src'];
-    private const VERSION = '0.1.0-dev';
+    private const SHIPPED_TOP_LEVEL = ['CHANGELOG.md', 'LICENSE', 'README.md', 'composer.json', 'config', 'docs', 'examples', 'src'];
+    private const VERSION = '0.1.0';
 
     private static ?string $work = null;
     /** @var list<string>|null */
@@ -46,12 +46,12 @@ final class PackageArtifactTest extends TestCase
         sort($top);
         self::assertSame(self::SHIPPED_TOP_LEVEL, $top);
 
-        $expected = ['CHANGELOG.md', 'README.md', 'composer.json'];
+        $expected = ['CHANGELOG.md', 'LICENSE', 'README.md', 'composer.json'];
         foreach (['config', 'docs', 'examples', 'src'] as $dir) {
             $expected = [...$expected, ...self::sourceFiles($dir)];
         }
         sort($expected);
-        self::assertSame($expected, $files, 'CHANGELOG.md, README.md, composer.json and every file under config/, docs/, examples/ and src/ ship, nothing else');
+        self::assertSame($expected, $files, 'CHANGELOG.md, LICENSE, README.md, composer.json and every file under config/, docs/, examples/ and src/ ship, nothing else');
         self::assertContains('docs/packaging.md', $files);
     }
 
@@ -235,7 +235,7 @@ final class PackageArtifactTest extends TestCase
     {
         $copy = self::work() . '/copy-' . $label;
         mkdir($copy, 0o700);
-        foreach (['config', 'docs', 'examples', 'src', 'tests/Package', 'CHANGELOG.md', 'README.md', 'composer.json', '.gitattributes'] as $item) {
+        foreach (['config', 'docs', 'examples', 'src', 'tests/Package', 'CHANGELOG.md', 'LICENSE', 'README.md', 'composer.json', '.gitattributes'] as $item) {
             $from = self::root() . '/' . $item;
             if (is_file($from)) {
                 copy($from, $copy . '/' . $item);

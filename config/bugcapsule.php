@@ -14,6 +14,7 @@ declare(strict_types=1);
  * container.
  */
 return [
+    'fpm_lazy_client' => env('BUGCAPSULE_FPM_LAZY_CLIENT', false),
 
     // false, 0, off or no turns the package off: no client, no middleware,
     // no exception hook, nothing is sent.

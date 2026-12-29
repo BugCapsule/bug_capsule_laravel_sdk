@@ -33,6 +33,7 @@
         <env name="APP_ENV" value="testing" force="true"/>
         <!-- Never let a test read real BugCapsule settings from the shell. -->
         <env name="BUGCAPSULE_ENABLED" value="" force="true"/>
+        <env name="BUGCAPSULE_FPM_LAZY_CLIENT" value="" force="true"/>
         <env name="BUGCAPSULE_INGEST_KEY" value="" force="true"/>
         <env name="BUGCAPSULE_SERVICE" value="" force="true"/>
         <env name="BUGCAPSULE_ENVIRONMENT" value="" force="true"/>

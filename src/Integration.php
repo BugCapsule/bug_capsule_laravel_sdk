@@ -130,6 +130,109 @@ final class Integration
     /** @var \WeakReference<Client>|null the client $workerScope was copied from */
     private ?\WeakReference $workerScopeOf = null;
 
+    private bool $deferred = false;
+    /** @var \WeakReference<\Closure>|null The facade owns the only strong reference. */
+    private ?\WeakReference $pendingInitializer = null;
+    private ?Request $deferredRequest = null;
+    private bool $selected = false;
+    private ?FpmTimings $timings = null;
+    private int $startUs = 0;
+    private int $startNs = 0;
+
+    /** @internal For a single, immutable FPM application per PHP lifecycle. */
+    public function deferFpm(): bool
+    {
+        if ($this->initialized || $this->deferred || !class_exists(\BugCapsule\FpmTrace::class)) {
+            return false;
+        }
+        $settings = $this->settings();
+        $rate = $settings->coreOptions['tracesSampleRate'] ?? null;
+        if (!$settings->enabled || $settings->errors || !$settings->httpEnabled
+            || $settings->beforeSend !== null || $settings->beforeSendTransaction !== null
+            || $settings->trustedTraceRoutes !== [] || (!\is_float($rate) && !\is_int($rate))
+            || !is_finite($rate) || $rate <= 0 || $rate > 1) {
+            return false;
+        }
+
+        $initialize = function (): ?Client {
+            $this->deferred = false;
+            $client = $this->init();
+            $request = $this->deferredRequest;
+            if ($client !== null && $request !== null) {
+                try {
+                    $method = strtoupper($request->getMethod());
+                    $tx = $client->openRequest([
+                        'method' => $method,
+                        'headers' => ['traceparent' => $request->headers->all('traceparent')],
+                        'tags' => ['framework' => self::FRAMEWORK_TAG],
+                    ], $this->selected);
+                    $this->setRequestTransaction($tx, $method);
+                    $this->nameUnmatchedRequest($request);
+                } catch (\Throwable) {
+                    // A host's route resolver must never replace its response or exception.
+                }
+            }
+
+            return $client;
+        };
+        if (!BugCapsule::deferFramework($initialize)) {
+            return false;
+        }
+        $this->pendingInitializer = \WeakReference::create($initialize);
+
+        return $this->deferred = true;
+    }
+
+    /** @internal */
+    public function isDeferred(): bool
+    {
+        return $this->deferred;
+    }
+
+    /** @internal */
+    public function startDeferred(Request $request): void
+    {
+        $this->deferredRequest = $request;
+        $rate = $this->settings()->coreOptions['tracesSampleRate'];
+        $this->selected = \BugCapsule\Tracing\Internal\Ids::unit() < $rate;
+        if ($this->selected) {
+            if ($this->app->bound(FpmTimings::class) && !$this->app->bound(TransportInterface::class)) {
+                try {
+                    $options = \BugCapsule\Options::resolve($this->settings()->coreOptions, []);
+                    if ($options->enabled && !$options->errors && $options->tracesSampleRate > 0) {
+                        $this->timings = $this->app->make(FpmTimings::class);
+                        $this->startUs = (int) round(microtime(true) * 1e6);
+                        $this->startNs = hrtime(true);
+
+                        return;
+                    }
+                } catch (\Throwable) {
+                    $this->timings = null;
+                }
+            }
+            $this->client();
+        }
+    }
+
+    /** @internal */
+    public function endDeferred(?int $status): void
+    {
+        if ($this->timings !== null && $this->deferred && $this->pendingInitializer?->get() !== null && $this->deferredRequest !== null) {
+            $pending = fn (): bool => $this->deferred && $this->pendingInitializer?->get() !== null;
+            if ($status === null || !$this->timings->submit($this->deferredRequest, $status, $this->startUs, $this->startNs, $pending)) {
+                if ($pending()) {
+                    $this->client();
+                }
+            }
+        }
+        $this->timings = null;
+        $this->deferredRequest = null;
+        if ($this->request !== null) {
+            $this->setRequestTransaction(null);
+            $this->client?->finishRequest($status);
+        }
+    }
+
     public function __construct(private readonly Container $app)
     {
     }
@@ -137,6 +240,9 @@ final class Integration
     /** Creates the client on first call; later calls return the same one (or null when off). */
     public function init(): ?Client
     {
+        if ($this->deferred) {
+            return BugCapsule::client();
+        }
         if ($this->initialized) {
             return $this->client();
         }
@@ -205,6 +311,9 @@ final class Integration
      */
     public function client(): ?Client
     {
+        if ($this->deferred) {
+            return BugCapsule::client();
+        }
         $c = $this->client;
         if ($c !== null && $this->clientSource === 'package' && !$c->isEnabled()) {
             $default = BugCapsule::client();
@@ -333,6 +442,15 @@ final class Integration
      */
     public function close(?float $timeout = null): bool
     {
+        if ($this->deferred) {
+            if ($this->pendingInitializer?->get() !== null) {
+                BugCapsule::close(0.0);
+            }
+            $this->deferred = false;
+            $this->initialized = true;
+            $this->timings = null;
+            $this->deferredRequest = null;
+        }
         $this->commands?->abandon(); // an open command transaction ends first
         $client = $this->client;
         $this->client = null;
@@ -975,6 +1093,9 @@ final class Integration
      */
     public function requestTransaction(): ?Transaction
     {
+        if ($this->deferredRequest !== null && $this->deferred) {
+            $this->client();
+        }
         return $this->request;
     }
 
@@ -1012,9 +1133,19 @@ final class Integration
             $template = '/' . ltrim($uri, '/');
             $this->requestNamed = true;
             $this->request->setName($this->requestMethod . ' ' . $template);
-            $this->request->setTag('http.route', $template);
+            if ($this->request->sampled) {
+                $this->request->setTag('http.route', $template);
+            }
         } catch (\Throwable) {
             // naming is best effort
+        }
+    }
+
+    /** @internal Avoid resolving the route a second time after RouteMatched. */
+    public function nameUnmatchedRequest(Request $request): void
+    {
+        if ($this->request !== null && !$this->requestNamed) {
+            $this->nameRequestFromRoute($request->route());
         }
     }
 

@@ -1,7 +1,7 @@
 # Lifecycle: when `bugcapsule/laravel` captures and sends
 
 Checked: **2026-12-24** (queue and Octane sections: **2026-12-25**). Package status:
-**experimental, local only, not published.** Statements marked *not tested* come from reading the Laravel
+**0.1.0, signed Composer artifact.** Statements marked *not tested* come from reading the Laravel
 and Symfony source, not from a run.
 
 ## Contents
@@ -390,3 +390,39 @@ keeps one client for all of them (see
 [octane.md](octane.md#concurrency)). Under `php -S` with `PHP_CLI_SERVER_WORKERS=4`, 48
 concurrent requests (16 failing) gave exactly 16 events, each with only its
 own request's tags (see [support-matrix.md](support-matrix.md)).
+
+## Experimental lazy client on PHP-FPM
+
+For dedicated FPM pools with immutable configuration and the matching core SDK, set BUGCAPSULE_FPM_LAZY_CLIENT=true, cache the configuration again and restart the pool. Existing published config files need an explicit fpm_lazy_client boolean. Leave this option off on other servers. It has no effect in Artisan or Octane.
+
+With a valid positive sampling rate the middleware makes one sampling decision. Selected requests start tracing immediately. On other requests the facade, error handler, query and queue hooks can initialize the client on demand. A route resolved before activation is looked up from the current Laravel request. No raw request path is used. The regular eager path is used with custom send hooks, trusted trace routes or an existing client. Client configuration errors may only appear on first use, so validate the deployment with the doctor command and a controlled exception. Verify database spans, queue propagation, matched templates and uncaught exceptions before rollout. Set the flag to false, rebuild config and restart to revert.
+
+### Optional timing records for fixed route templates
+
+Only use this mode with the lazy client above, matching PHP SDK, ext-sockets, a single project per pool and a trusted, supervised worker. It records request timings for selected templates without building a client on simple paths. It does not provide span details or inbound parent linkage for these timing records. Keep the default client for full distributed traces. Do not bind a custom transport in this mode.
+
+In the application service provider's register method, bind an immutable deployment manifest. Keep the same route numbers on both sides and change socket paths when changing the mapping. Values represent matched Laravel templates with a leading slash. Never use a query, request URL, header or user identifier as configuration.
+
+```php
+$this->app->instance(\BugCapsule\Laravel\FpmTimings::class, new \BugCapsule\Laravel\FpmTimings(
+    '/run/myapp/trace.sock', [1 => '/health', 2 => '/orders/{id}']
+));
+```
+
+Run a separate CLI process with the same credentials, endpoint, service, environment, release, enabled flag and positive sampling rate as the application. Require vendor/autoload.php in the worker. Use an absolute, canonical directory owned by the service account with mode 0700 and a local socket with mode 0600. Start the worker before the pool.
+
+```php
+$running = true;
+pcntl_async_signals(true);
+$stop = static function () use (&$running) { $running = false; };
+pcntl_signal(SIGTERM, $stop);
+pcntl_signal(SIGINT, $stop);
+[$sent, $lost] = \BugCapsule\FpmTrace::run(
+    '/run/myapp/trace.sock', new \BugCapsule\Client(),
+    [1 => '/health', 2 => '/orders/{id}'],
+    static function () use (&$running) { return $running; }, true
+);
+exit($lost === 0 ? 0 : 1);
+```
+
+This example needs ext-pcntl. Monitor both counters and the worker's HTTP outcome. Local acceptance does not guarantee upload. The 22-byte datagram carries a format version, template ID, method code, status, start and duration. Socket failure or an unmapped route falls back to the standard client. Timings for late fallback can cover only the remainder of the request. A facade call, exception or instrumented operation can activate full tracing earlier. Closing the SDK cancels deferred submission. To roll back, remove the binding, restart the pool, drain pending records and stop the worker.

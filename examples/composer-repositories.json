@@ -6,7 +6,7 @@
             "url": "../bug_capsule_laravel_sdk",
             "options": {
                 "symlink": false,
-                "versions": { "bugcapsule/laravel": "0.1.0-dev" }
+                "versions": { "bugcapsule/laravel": "0.1.0" }
             }
         }
     ]

@@ -250,7 +250,7 @@ final class Settings
             return [true, self::DEFAULT_CONSOLE_EXCLUDE];
         }
         $enabled = self::flag($console['enabled'] ?? true, 'console.enabled', true, $warnings);
-        if (!\array_key_exists('exclude', $console) || $console['exclude'] === null) {
+        if (($console['exclude'] ?? self::DEFAULT_CONSOLE_EXCLUDE) === self::DEFAULT_CONSOLE_EXCLUDE) {
             return [$enabled, self::DEFAULT_CONSOLE_EXCLUDE];
         }
         $raw = $console['exclude'];

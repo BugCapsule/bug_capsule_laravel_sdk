@@ -4,9 +4,9 @@ All notable changes to `bugcapsule/laravel` are listed here. The project
 uses [Semantic Versioning](https://semver.org); versions before 1.0 may
 change the API and the config keys.
 
-## Unreleased / 0.1.0-dev
+## 0.1.0
 
-First development version. **Experimental, local only, not published.**
+Initial signed Composer artifact. Includes opt-in FPM request timings and an explicit fallback to full tracing when the application activates the SDK.
 Requires `bugcapsule/sdk` 0.1.0-dev, PHP `^8.3` and Laravel 12 or 13.
 
 ### Added

@@ -1,7 +1,6 @@
 # Database and Eloquent spans
 
-Checked: **2026-12-25**. Package status: **experimental, local only, not
-published.** The config keys and span fields may still change.
+Checked: **2026-12-25**. Package status: **0.1.0, signed Composer artifact.** The config keys and span fields may still change.
 
 `bugcapsule/laravel` can record one span per database query that runs
 through Laravel's query builder or Eloquent, inside a sampled transaction.

@@ -88,8 +88,9 @@ final class BugCapsuleServiceProvider extends ServiceProvider
             return;
         }
         $integration = $this->app->make(Integration::class);
-        $client = $integration->init();
-        if ($client === null || !$client->isEnabled()) {
+        $lazy = \PHP_SAPI === 'fpm-fcgi' && $this->app->make(\Illuminate\Contracts\Config\Repository::class)->get('bugcapsule.fpm_lazy_client') === true
+            && $integration->deferFpm();
+        if (!$lazy && !($integration->init()?->isEnabled() ?? false)) {
             return; // off: nothing is hooked into the application
         }
         $settings = $integration->settings();
@@ -114,6 +115,11 @@ final class BugCapsuleServiceProvider extends ServiceProvider
 
         if ($settings->httpEnabled) {
             $integration->once('http', function () use ($integration): void {
+                // The kernel resolves middleware again during termination. All request
+                // state lives on the stack. Keep an application's own binding intact.
+                if (!$this->app->bound(TraceRequests::class)) {
+                    $this->app->singleton(TraceRequests::class, static fn (): TraceRequests => new TraceRequests($integration));
+                }
                 // Class name only: illuminate/routing is part of every Laravel app.
                 $this->app->make(Dispatcher::class)->listen('Illuminate\\Routing\\Events\\RouteMatched', static function (object $event) use ($integration): void {
                     $integration->nameRequestFromRoute($event->route ?? null);
@@ -205,7 +211,7 @@ final class BugCapsuleServiceProvider extends ServiceProvider
 
         $this->registerDatabase($integration);
 
-        if ($settings->octaneEnabled && OctaneLifecycle::available()) {
+        if (\PHP_SAPI !== 'fpm-fcgi' && $settings->octaneEnabled && OctaneLifecycle::available()) {
             $integration->once('octane', function () use ($integration): void {
                 // Listeners only fire inside an Octane worker; elsewhere (FPM,
                 // artisan, queue:work) they are never called.
@@ -244,13 +250,12 @@ final class BugCapsuleServiceProvider extends ServiceProvider
     private function registerDatabase(Integration $integration): void
     {
         $settings = $integration->settings();
-        $client = $integration->client();
         if (!$settings->databaseEnabled) {
             $integration->databaseNotRegistered('database.enabled is false');
 
             return;
         }
-        if ($client === null || $client->options()->tracesSampleRate <= 0.0) {
+        if (!$integration->isDeferred() && ($integration->client()?->options()->tracesSampleRate ?? 0) <= 0.0) {
             $integration->databaseNotRegistered('traces_sample_rate is 0');
 
             return;

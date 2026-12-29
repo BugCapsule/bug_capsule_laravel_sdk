@@ -1,7 +1,6 @@
 # Queues: job attempts and traces with `bugcapsule/laravel`
 
-Checked: **2026-12-25**. Package status: **experimental, local only, not
-published.** Statements marked *not tested* come from reading the Laravel
+Checked: **2026-12-25**. Package status: **0.1.0, signed Composer artifact.** Statements marked *not tested* come from reading the Laravel
 source, not from a run.
 
 The package's queue support has two parts:

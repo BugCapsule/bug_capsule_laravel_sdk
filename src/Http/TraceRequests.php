@@ -27,6 +27,30 @@ final class TraceRequests
 
     public function handle(Request $request, \Closure $next): mixed
     {
+        if ($this->integration->isDeferred()) {
+            $outer = $this->integration->enterRequest();
+            $status = null;
+            try {
+                if (!$outer) {
+                    return $next($request);
+                }
+                $this->integration->startDeferred($request);
+                $response = $next($request);
+                $status = $response instanceof Response ? $response->getStatusCode() : null;
+
+                return $response;
+            } catch (\Throwable $e) {
+                $status = 500;
+                $this->integration->client();
+
+                throw $e;
+            } finally {
+                $this->integration->leaveRequest();
+                if ($outer) {
+                    $this->integration->endDeferred($status);
+                }
+            }
+        }
         $client = $this->integration->client();
         if ($client === null || !$this->integration->enterRequest()) {
             // Off, or a sub-request inside a request: not a new request.
@@ -77,7 +101,7 @@ final class TraceRequests
                 try {
                     // RouteMatched normally named it already; this covers a
                     // route set on the request without the event.
-                    $this->integration->nameRequestFromRoute($request->route());
+                    $this->integration->nameUnmatchedRequest($request);
                     $this->integration->setRequestTransaction(null);
                     $client->finishRequest($status);
                 } catch (\Throwable) {
